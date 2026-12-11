@@ -13,13 +13,13 @@ Extension **Chrome / Firefox** qui rend le site Cpasbien enfin agréable à util
 ## Fonctionnalités
 
 - **Affiches** : récupérées depuis la fiche de chaque torrent (chargées seulement quand elles apparaissent à l'écran, puis gardées en cache 30 jours).
-- **Regroupement des versions** : `The.Raid.2026.French.WEBRIP`, `The.Raid.2026.FRENCH.1080p.WEB.H264` et `The.Raid.2026.French.720P.WEBRIP` deviennent une seule carte « The Raid · 2026 · 3 versions ». Les séries sont regroupées par saison (les épisodes sont listés dans la fenêtre de détail).
+- **Regroupement des versions** : `The.Raid.2026.French.WEBRIP`, `The.Raid.2026.FRENCH.1080p.WEB.H264` et `The.Raid.2026.French.720P.WEBRIP` deviennent une seule carte « The Raid · 2026 · 3 versions ». Les séries sont regroupées par saison (les épisodes sont listés dans la fenêtre de détail). Un film publié tantôt sous son titre original, tantôt sous son titre français (« Avatar Fire And Ash » / « Avatar : De feu et de cendres ») est aussi regroupé, si l'année est la même.
 - **Fenêtre de détail** au clic sur une carte : grande affiche, synopsis, genres, et un tableau de toutes les versions (taille, seeders, leechers) avec un bouton **⬇ Torrent** direct pour chacune.
 - **Autres versions** : à l'ouverture d'un film, l'extension lance une recherche sur le site avec son titre (et son titre français) et ajoute les versions qui n'étaient pas sur la page, marquées « + recherche ».
 - **Bande-annonce** : la bande-annonce YouTube du film (en VF quand le titre français est connu) s'affiche dans la fenêtre de détail ; elle démarre automatiquement à l'ouverture de la fiche (désactivable dans les réglages ; sinon elle se lance au clic sur ▶), via `youtube-nocookie.com`.
   Ctrl/Cmd + clic ou clic molette ouvre toujours la fiche d'origine dans un nouvel onglet.
 - **Filtres et tri** sur la page : recherche instantanée, qualité (4K / 1080p / 720p), langue (VF / MULTI / VOSTFR), tri par seeders, année, titre ou nombre de versions.
-- **Défilement infini** sur les catégories, le top et les recherches.
+- **Défilement infini** sur les catégories, le top et les recherches. En revenant sur une liste avec le bouton Retour, les pages déjà chargées et la position sont restaurées.
 - **Plus de pages de pub au clic** : le site charge un script « 1 clic » qui ouvre une page de pub (sites de rencontre, etc.) quand on clique sur un lien. L'extension intercepte les clics avant lui : les liens marchent normalement, mais les scripts de pub ne les voient jamais. Le calque transparent plein écran posé par le site est aussi désactivé.
 - **Moins de pubs** : masque les bannières, le faux avertissement « VPN » et les encarts injectés périodiquement ; annule les remontées en haut de page qu'ils provoquent.
 - **Sort du cadre à pubs** : si vous arrivez par une adresse du type `ww1.click/cpasbien/` (une page qui affiche le vrai site dans une iframe entourée de pubs), l'extension vous redirige directement vers le vrai site.

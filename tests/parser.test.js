@@ -107,3 +107,31 @@ test("grouping: episodes of a season are grouped, seasons are not", () => {
   ]);
   assert.equal(groups.length, 2);
 });
+
+test("grouping: original title and French title of the same film are merged", () => {
+  const groups = group([
+    "Avatar.Fire.And.Ash.2025.MULTi.TRUEFRENCH.1080p.WEB.H264-SUPPLY (Avatar : De feu et de cendres)",
+    "Avatar : De feu et de cendres TRUEFRENCH WEBRIP 2025",
+    "Ready.Or.Not.2.2026.MULTi.1080p.WEB.H264-SUPPLY (Wedding Nightmare : Deuxieme partie)",
+    "Ready.or.Not.2.Here.I.Come.2026.MULTi.VF2.1080p.WEB.H264-FW (Wedding Nightmare : Deuxieme partie)",
+  ]);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].items.length, 2);
+  assert.equal(groups[1].items.length, 2);
+});
+
+test("grouping: French title merge needs the same year", () => {
+  const groups = group([
+    "Dune.2021.MULTi.1080p.BluRay.x264-NOTAG (Dune)",
+    "Dune.1984.MULTi.1080p.BluRay.x264-NOTAG (Dune)",
+  ]);
+  assert.equal(groups.length, 2);
+});
+
+test("grouping: series are never merged on the text in brackets", () => {
+  const groups = group([
+    "House.Of.The.Dragon.S03E03.MULTI.VFF.1080p.WEB.H264-SUPPLY (Game of Thrones)",
+    "Game.Of.Thrones.S03.MULTI.1080p.BluRay.x264-NOTAG",
+  ]);
+  assert.equal(groups.length, 2);
+});

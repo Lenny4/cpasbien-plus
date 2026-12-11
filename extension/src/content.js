@@ -195,19 +195,15 @@
       const sizeText = (tr.querySelector(".poid")?.textContent || "").trim();
       const seeds = parseInt(tr.querySelector(".up")?.textContent || "0", 10) || 0;
       const leech = parseInt(tr.querySelector(".down")?.textContent || "0", 10) || 0;
-      items.push({
-        url,
-        id: detailId(url),
-        name,
-        sizeText,
-        size: P.parseSize(sizeText),
-        seeds,
-        leech,
-        parsed: P.parseRelease(name),
-      });
+      items.push(makeItem({ url, name, sizeText, seeds, leech }));
     }
     return items;
   }
+
+  function makeItem({ url, name, sizeText, seeds, leech }) {
+    return { url, id: detailId(url), name, sizeText, size: P.parseSize(sizeText), seeds, leech, parsed: P.parseRelease(name) };
+  }
+  const rawItem = (it) => ({ url: it.url, name: it.name, sizeText: it.sizeText, seeds: it.seeds, leech: it.leech });
 
   function detailId(url) {
     const m = String(url).match(/detail\/([^/?#]+)/);
@@ -618,6 +614,35 @@
     return new URL(href, base).href;
   }
 
+  /*
+   * Back button: the site's pages usually don't stay in the browser's back/forward
+   * cache, so coming back to a list would only show its first 50 torrents, at the
+   * top. The pages loaded by the infinite scroll and the scroll position are kept
+   * in sessionStorage (this tab only) and put back on a back/forward navigation.
+   */
+  const LIST_KEY = "cpbx:list:" + location.pathname + location.search;
+  function navigationType() {
+    try {
+      return performance.getEntriesByType("navigation")[0]?.type || null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function readSession(key) {
+    try {
+      return JSON.parse(sessionStorage.getItem(key));
+    } catch (e) {
+      return null;
+    }
+  }
+  function writeSession(key, value) {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(value));
+    } catch (e) {
+      /* quota: ignore */
+    }
+  }
+
   function setupInfiniteScroll(section) {
     const pag = document.querySelector(".pagination");
     let next = nextPageUrl(document, location.href);
@@ -629,6 +654,41 @@
     section.el.append(more);
     pag.closest("ul, div")?.style.setProperty("display", "none");
     let busy = false;
+
+    const state = { extra: [], next, seen: [location.href] };
+    const saveState = () => {
+      state.next = next;
+      state.seen = [...seen];
+      writeSession(LIST_KEY, state);
+    };
+    const saved = navigationType() === "back_forward" ? readSession(LIST_KEY) : null;
+    const savedY = navigationType() === "back_forward" ? readSession(LIST_KEY + ":y") : null;
+    if (saved && Array.isArray(saved.extra) && saved.extra.length) {
+      addItems(section, saved.extra.map(makeItem));
+      state.extra = saved.extra;
+      next = saved.next || null;
+      (saved.seen || []).forEach((u) => seen.add(u));
+      if (!next) {
+        btn.hidden = true;
+        status.textContent = "Fin de la liste.";
+      }
+    }
+    if (typeof savedY === "number" && savedY > 0) {
+      // Put the user back where they were (the grid's height doesn't depend on images).
+      if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+      const restore = () => window.scrollTo(0, Math.min(savedY, document.documentElement.scrollHeight));
+      requestAnimationFrame(restore);
+      window.addEventListener("load", () => {
+        if (Math.abs(window.scrollY - savedY) > 200 && performance.now() - lastUserInput > 2000) restore();
+      }, { once: true });
+    }
+    let yTimer = null;
+    const saveY = () => writeSession(LIST_KEY + ":y", Math.round(window.scrollY));
+    window.addEventListener("scroll", () => {
+      clearTimeout(yTimer);
+      yTimer = setTimeout(saveY, 250);
+    }, { passive: true });
+    window.addEventListener("pagehide", saveY);
 
     async function load() {
       if (busy || !next) return;
@@ -646,6 +706,8 @@
         addItems(section, items);
         next = nextPageUrl(doc, url);
         if (next && seen.has(next)) next = null;
+        state.extra.push(...items.map(rawItem));
+        saveState();
         status.textContent = "";
         if (!next || !items.length) {
           status.textContent = "Fin de la liste.";

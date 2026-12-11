@@ -1,6 +1,6 @@
 {
   "name": "cpasbien-plus",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "Extension Chrome/Firefox qui modernise l'interface de Cpasbien : affiches, regroupement des versions, filtres, défilement infini.",
   "license": "MIT",

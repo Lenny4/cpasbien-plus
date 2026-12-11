@@ -267,6 +267,15 @@
     constructor() {
       this.groups = new Map(); // groupKey -> group
       this.byBase = new Map(); // baseKey -> Set(group)
+      this.byName = new Map(); // "normalised title or French title|year" -> group (films only)
+    }
+
+    /** Title + French title keys of a film release; empty for series or when the year is unknown. */
+    static nameKeys(p) {
+      if (p.season !== null || !p.year) return [];
+      const keys = [normalizeTitle(p.title)];
+      if (p.altTitle) keys.push(normalizeTitle(p.altTitle));
+      return [...new Set(keys)].filter((k) => k.length >= 3).map((k) => k + "|" + p.year);
     }
 
     /** @returns {{group:object, created:boolean}} */
@@ -291,6 +300,15 @@
           }
         }
       }
+      if (!group) {
+        // Same film released under its original and its French title
+        // ("Avatar Fire And Ash (Avatar : De feu et de cendres)" / "Avatar : De feu et de cendres").
+        // Films only, same year required: for series the text in brackets is not always a translation.
+        for (const k of Grouper.nameKeys(p)) {
+          group = this.byName.get(k) || null;
+          if (group) break;
+        }
+      }
       let created = false;
       if (!group) {
         group = {
@@ -309,6 +327,7 @@
       }
       if (!group.altTitle && p.altTitle) group.altTitle = p.altTitle;
       if (!group.items.some((it) => it.url === item.url)) group.items.push(item);
+      for (const k of Grouper.nameKeys(p)) if (!this.byName.has(k)) this.byName.set(k, group);
       return { group, created };
     }
   }
