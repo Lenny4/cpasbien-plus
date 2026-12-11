@@ -1,0 +1,920 @@
+/*
+ * Cpasbien+ content script.
+ *
+ * Injected on every http(s) page (the site keeps changing domain), but it does
+ * nothing unless the page is recognised as cpasbien by its HTML structure.
+ */
+(function () {
+  "use strict";
+  if (window.__cpbxLoaded) return;
+  window.__cpbxLoaded = true;
+
+  const ext = globalThis.browser || globalThis.chrome;
+  const P = globalThis.CPBX_Parser;
+
+  const DEFAULTS = {
+    enabled: true,
+    grouping: true,
+    posters: true,
+    infiniteScroll: true,
+    hideAds: true,
+    hideSidebar: false,
+    escapeWrapper: true,
+    theme: "dark",
+    cardSize: "m",
+  };
+  const CACHE_TTL = 30 * 24 * 3600 * 1000; // 30 days
+  const MISS_TTL = 2 * 24 * 3600 * 1000; // retry pages without poster after 2 days
+  const CONCURRENCY = 3;
+
+  /* ------------------------------------------------------------------ */
+  /* Storage (chrome.storage.local, with a localStorage fallback so the  */
+  /* script can also be tested by pasting it in a page).                 */
+  /* ------------------------------------------------------------------ */
+  const hasExtStorage = !!(ext && ext.storage && ext.storage.local);
+  const store = {
+    async get(keys) {
+      if (hasExtStorage) return ext.storage.local.get(keys);
+      const out = {};
+      for (const k of [].concat(keys)) {
+        const v = localStorage.getItem("cpbx:" + k);
+        if (v !== null) out[k] = JSON.parse(v);
+      }
+      return out;
+    },
+    async set(obj) {
+      if (hasExtStorage) return ext.storage.local.set(obj);
+      for (const [k, v] of Object.entries(obj)) localStorage.setItem("cpbx:" + k, JSON.stringify(v));
+    },
+    async remove(keys) {
+      if (hasExtStorage) return ext.storage.local.remove(keys);
+      for (const k of [].concat(keys)) localStorage.removeItem("cpbx:" + k);
+    },
+    async all() {
+      if (hasExtStorage) return ext.storage.local.get(null);
+      return {};
+    },
+  };
+
+  async function loadSettings() {
+    try {
+      const { settings } = await store.get("settings");
+      return Object.assign({}, DEFAULTS, settings || {});
+    } catch (e) {
+      return Object.assign({}, DEFAULTS);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Click shield: registered at document_start so it runs before the    */
+  /* site's pop-under scripts. Clicks inside our UI never reach them.    */
+  /* ------------------------------------------------------------------ */
+  const clickHandlers = [];
+  function shield(e) {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const inUi = t.closest(".cpbx-section, .cpbx-modal-backdrop");
+    if (!inUi) return;
+    e.stopImmediatePropagation();
+    if (e.type === "click") for (const fn of clickHandlers) fn(e);
+  }
+  for (const type of ["click", "auxclick", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"]) {
+    window.addEventListener(type, shield, { capture: true, passive: type.startsWith("touch") });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Detection                                                            */
+  /* ------------------------------------------------------------------ */
+  function detectWrapper() {
+    // ww1.click/cpasbien/ : full page iframe pointing to the real site, surrounded by ads.
+    const frame = document.querySelector("iframe#main-iframe");
+    if (!frame || !document.querySelector(".banner_wrapper")) return null;
+    try {
+      const u = new URL(frame.getAttribute("src"), location.href);
+      if (!/^https?:$/.test(u.protocol) || u.origin === location.origin) return null;
+      return u.href;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function detectSite() {
+    return !!(
+      document.querySelector("#conteneur") &&
+      document.querySelector('form#rechercher input[name="torrentSearch"]') &&
+      document.querySelector("#gauche")
+    );
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Small DOM helper                                                     */
+  /* ------------------------------------------------------------------ */
+  function h(tag, attrs, ...children) {
+    const el = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === null || v === undefined || v === false) continue;
+        if (k === "class") el.className = v;
+        else if (k === "dataset") Object.assign(el.dataset, v);
+        else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+        else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+        else el.setAttribute(k, v === true ? "" : v);
+      }
+    }
+    for (const c of children.flat()) {
+      if (c === null || c === undefined || c === false) continue;
+      el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return el;
+  }
+
+  function hashHue(s) {
+    let x = 0;
+    for (let i = 0; i < s.length; i++) x = (x * 31 + s.charCodeAt(i)) | 0;
+    return Math.abs(x) % 360;
+  }
+  function placeholderBg(title) {
+    const hue = hashHue(title);
+    return `linear-gradient(160deg, hsl(${hue} 45% 34%), hsl(${(hue + 40) % 360} 50% 18%))`;
+  }
+  function initials(title) {
+    return title
+      .replace(/[^\p{L}\p{N} ]/gu, " ")
+      .split(/\s+/)
+      .filter((w) => w && !/^(the|le|la|les|l|a|an|un|une|de|des|du)$/i.test(w))
+      .slice(0, 2)
+      .map((w) => w[0].toUpperCase())
+      .join("");
+  }
+  function fmtNum(n) {
+    return n >= 10000 ? (n / 1000).toFixed(0) + "k" : String(n);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Reading the original lists                                           */
+  /* ------------------------------------------------------------------ */
+  function readRows(table, baseUrl) {
+    const items = [];
+    for (const tr of table.querySelectorAll("tr")) {
+      const a = tr.querySelector("a.titre") || tr.querySelector('a[href*="detail/"]');
+      if (!a) continue;
+      const href = a.getAttribute("href");
+      if (!href) continue;
+      const url = new URL(href, baseUrl).href;
+      const name = (a.getAttribute("title") || a.textContent || "").replace(/\s+/g, " ").trim();
+      if (!name) continue;
+      const sizeText = (tr.querySelector(".poid")?.textContent || "").trim();
+      const seeds = parseInt(tr.querySelector(".up")?.textContent || "0", 10) || 0;
+      const leech = parseInt(tr.querySelector(".down")?.textContent || "0", 10) || 0;
+      items.push({
+        url,
+        id: detailId(url),
+        name,
+        sizeText,
+        size: P.parseSize(sizeText),
+        seeds,
+        leech,
+        parsed: P.parseRelease(name),
+      });
+    }
+    return items;
+  }
+
+  function detailId(url) {
+    const m = String(url).match(/detail\/([^/?#]+)/);
+    return m ? m[1] : url;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Detail pages: poster, synopsis, genres, direct download link         */
+  /* ------------------------------------------------------------------ */
+  const memCache = new Map(); // id -> details | Promise
+  const queue = [];
+  let running = 0;
+
+  function pump() {
+    while (running < CONCURRENCY && queue.length) {
+      const job = queue.shift();
+      running++;
+      job
+        .run()
+        .then(job.resolve, job.reject)
+        .finally(() => {
+          running--;
+          pump();
+        });
+    }
+  }
+  function enqueue(run, priority) {
+    return new Promise((resolve, reject) => {
+      const job = { run, resolve, reject };
+      if (priority) queue.unshift(job);
+      else queue.push(job);
+      pump();
+    });
+  }
+
+  function parseDetail(html, url) {
+    let start = html.indexOf('id="gauche"');
+    start = start >= 0 ? html.lastIndexOf("<", start) : 0;
+    let end = html.indexOf('id="vpnvpn"', start);
+    if (end < 0) end = start + 40000;
+    const doc = new DOMParser().parseFromString(html.slice(start, end), "text/html");
+    const abs = (v) => (v ? new URL(v, url).href : null);
+
+    const img = doc.querySelector("#bigcover img");
+    let cover = img ? abs(img.getAttribute("src")) : null;
+    if (cover && /\/themes\/|no[-_]?image|default/i.test(cover)) cover = null;
+
+    const dl = doc.querySelector('.btn-download a[href], a[href*="get_torrent"]');
+    const download = dl ? abs(dl.getAttribute("href")) : null;
+    const magnetA = doc.querySelector('a[href^="magnet:"]');
+
+    let desc = "";
+    const ps = doc.querySelectorAll("#textefiche p");
+    for (const p of ps) {
+      const t = p.textContent.replace(/\s+/g, " ").trim();
+      if (t.length > desc.length && !p.querySelector(".maxi")) desc = t;
+    }
+    const prettyTitle = (doc.querySelector("#textefiche .maxi")?.textContent || "").trim();
+
+    const info = (doc.querySelector("#infosficher")?.textContent || "").replace(/\s+/g, " ");
+    const genres = (info.match(/Sous-Cat[ée]gories\s*:\s*(.*?)\s*Poids/i) || [])[1] || "";
+    const date = (info.match(/Date\s*:\s*([\d-/]+)/i) || [])[1] || "";
+
+    return {
+      cover,
+      download,
+      magnet: magnetA ? magnetA.getAttribute("href") : null,
+      desc: desc.slice(0, 1200),
+      prettyTitle,
+      genres,
+      date,
+      t: Date.now(),
+    };
+  }
+
+  async function getDetail(item, priority) {
+    const id = item.id;
+    if (memCache.has(id)) return memCache.get(id);
+    const p = (async () => {
+      const key = "d:" + id;
+      const cached = (await store.get(key))[key];
+      if (cached && Date.now() - cached.t < (cached.cover ? CACHE_TTL : MISS_TTL)) return cached;
+      return enqueue(async () => {
+        const res = await fetch(item.url, { credentials: "include" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const d = parseDetail(await res.text(), item.url);
+        store.set({ [key]: d }).catch(() => {});
+        return d;
+      }, priority);
+    })();
+    memCache.set(id, p);
+    p.catch(() => memCache.delete(id));
+    return p;
+  }
+
+  async function pruneCache() {
+    if (!hasExtStorage || Math.random() > 0.05) return;
+    try {
+      const all = await store.all();
+      const now = Date.now();
+      const old = Object.keys(all).filter((k) => /^[dg]:/.test(k) && (!all[k] || now - (all[k].t || 0) > CACHE_TTL));
+      if (old.length) await store.remove(old);
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Group helpers                                                        */
+  /* ------------------------------------------------------------------ */
+  const FRENCH_AUDIO = new Set(["MULTI", "TRUEFRENCH", "FRENCH", "VFF", "VF2", "VFQ", "VFI", "VOF", "VF"]);
+
+  function sortedItems(group) {
+    return group.items.slice().sort((a, b) => {
+      if (a.parsed.episode !== b.parsed.episode) {
+        // Season packs first, then latest episode first.
+        if (a.parsed.episode === null) return -1;
+        if (b.parsed.episode === null) return 1;
+        return b.parsed.episode - a.parsed.episode;
+      }
+      return b.parsed.resolutionRank - a.parsed.resolutionRank || b.seeds - a.seeds;
+    });
+  }
+  function bestItem(group) {
+    return group.items.reduce((best, it) => (it.seeds > best.seeds ? it : best), group.items[0]);
+  }
+  function groupSummary(group) {
+    const res = new Map();
+    const langs = new Set();
+    let hdr = false;
+    let seeds = 0;
+    for (const it of group.items) {
+      const p = it.parsed;
+      if (p.resolution) res.set(p.resolution, p.resolutionRank);
+      p.languages.forEach((l) => langs.add(l));
+      hdr = hdr || p.hdr;
+      seeds = Math.max(seeds, it.seeds);
+    }
+    const resolutions = [...res.entries()].sort((a, b) => b[1] - a[1]).map((e) => e[0]);
+    return { resolutions, langs: [...langs], hdr, seeds };
+  }
+  function langBadges(langs) {
+    // Keep it short on cards: MULTI / VF / VOSTFR
+    const out = [];
+    if (langs.includes("MULTI")) out.push("MULTI");
+    if (langs.some((l) => FRENCH_AUDIO.has(l) && l !== "MULTI")) out.push(langs.includes("TRUEFRENCH") ? "TRUEFRENCH" : "VF");
+    if (langs.includes("VOSTFR")) out.push("VOSTFR");
+    return out;
+  }
+  function subtitleOf(group) {
+    const parts = [];
+    if (group.year) parts.push(group.year);
+    if (group.season !== null && group.season !== undefined) parts.push("Saison " + group.season);
+    if (group.altTitle) parts.push(group.altTitle);
+    return parts.join(" · ");
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Enhancer                                                             */
+  /* ------------------------------------------------------------------ */
+  let settings = DEFAULTS;
+  let posterObserver = null;
+  const groupRefs = new WeakMap(); // card element -> {group, section}
+
+  function setupPosterObserver() {
+    if (!settings.posters || !("IntersectionObserver" in window)) return;
+    posterObserver = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          posterObserver.unobserve(e.target);
+          const ref = groupRefs.get(e.target);
+          if (ref) loadPoster(ref.group, e.target);
+        }
+      },
+      { rootMargin: "600px 0px" }
+    );
+  }
+
+  async function loadPoster(group, card) {
+    if (group.cover) return applyCover(card, group.cover);
+    const gkey = "g:" + group.key;
+    const cached = (await store.get(gkey))[gkey];
+    if (cached && cached.cover && Date.now() - cached.t < CACHE_TTL) {
+      group.cover = cached.cover;
+      return applyCover(card, cached.cover);
+    }
+    card.classList.add("cpbx-loading");
+    const candidates = group.items.slice().sort((a, b) => b.seeds - a.seeds).slice(0, 3);
+    for (const it of candidates) {
+      try {
+        const d = await getDetail(it);
+        if (d.cover) {
+          group.cover = d.cover;
+          group.detail = group.detail || d;
+          store.set({ [gkey]: { cover: d.cover, t: Date.now() } }).catch(() => {});
+          applyCover(card, d.cover);
+          break;
+        }
+      } catch (e) {
+        /* try next */
+      }
+    }
+    card.classList.remove("cpbx-loading");
+  }
+
+  function applyCover(card, url) {
+    const img = card.querySelector(".cpbx-poster img");
+    if (!img || img.getAttribute("src") === url) return;
+    img.onload = () => img.classList.add("cpbx-loaded");
+    img.onerror = () => img.remove();
+    img.referrerPolicy = "no-referrer";
+    img.src = url;
+  }
+
+  function buildCard(group) {
+    const card = h("a", {
+      class: "cpbx-card",
+      href: bestItem(group).url,
+      tabindex: "0",
+    });
+    const poster = h(
+      "div",
+      { class: "cpbx-poster" },
+      h("div", { class: "cpbx-ph" }, h("div", { class: "cpbx-ph-initials" }, initials(group.title)), group.title),
+      h("img", { alt: "", decoding: "async" })
+    );
+    poster.style.setProperty("--cpbx-ph", placeholderBg(group.title));
+    card.append(poster, h("div", { class: "cpbx-info" }));
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        openModal(group);
+      }
+    });
+    if (group.cover) applyCover(card, group.cover);
+    updateCard(card, group);
+    return card;
+  }
+
+  function updateCard(card, group) {
+    const sum = groupSummary(group);
+    const n = group.items.length;
+    card.href = bestItem(group).url;
+    card.title = group.items.map((i) => i.name).join("\n");
+    const poster = card.querySelector(".cpbx-poster");
+    poster.querySelectorAll(".cpbx-pill").forEach((p) => p.remove());
+    if (n > 1) poster.append(h("span", { class: "cpbx-pill cpbx-pill-count" }, n + " versions"));
+    poster.append(h("span", { class: "cpbx-pill cpbx-pill-seeds", title: "Seeders (max)" }, h("b", null, "▲ "), fmtNum(sum.seeds)));
+
+    const badges = h("div", { class: "cpbx-badges" });
+    for (const r of sum.resolutions) badges.append(h("span", { class: "cpbx-badge cpbx-badge-res" + (r === "4K" ? " cpbx-badge-4k" : "") }, r));
+    if (sum.hdr) badges.append(h("span", { class: "cpbx-badge cpbx-badge-hdr" }, "HDR"));
+    for (const l of langBadges(sum.langs)) badges.append(h("span", { class: "cpbx-badge cpbx-badge-lang" }, l));
+
+    const info = card.querySelector(".cpbx-info");
+    info.replaceChildren(
+      h("h3", { class: "cpbx-title" }, group.title),
+      h("div", { class: "cpbx-sub" }, subtitleOf(group) || " "),
+      badges
+    );
+    // data for filtering / sorting
+    card.dataset.search = P.normalizeTitle(group.title + " " + (group.altTitle || "") + " " + group.items.map((i) => i.name).join(" "));
+  }
+
+  /* ---------------- Section (one per original table) ---------------- */
+  function enhanceTable(table, { main }) {
+    const items = readRows(table, location.href);
+    if (!items.length) return null;
+
+    const section = {
+      grouper: new P.Grouper(),
+      cards: new Map(), // group -> card
+      order: 0,
+      el: h("div", { class: "cpbx-section" }),
+      grid: h("div", { class: "cpbx-grid" }),
+      filters: { q: "", res: new Set(), lang: new Set(), sort: "site" },
+      stats: null,
+    };
+    if (main) section.el.append(buildToolbar(section));
+    section.el.append(section.grid);
+    table.classList.add("cpbx-replaced");
+    table.after(section.el);
+    addItems(section, items);
+    return section;
+  }
+
+  function addItems(section, items) {
+    for (const item of items) {
+      let group;
+      let created;
+      if (settings.grouping) ({ group, created } = section.grouper.add(item));
+      else {
+        group = { key: item.url, title: item.parsed.title, altTitle: item.parsed.altTitle, year: item.parsed.year, season: item.parsed.season, items: [item] };
+        created = true;
+      }
+      if (created) {
+        group.order = section.order++;
+        const card = buildCard(group);
+        section.cards.set(group, card);
+        groupRefs.set(card, { group, section });
+        section.grid.append(card);
+        if (posterObserver) posterObserver.observe(card);
+      } else {
+        updateCard(section.cards.get(group), group);
+      }
+    }
+    applyFilters(section);
+  }
+
+  function buildToolbar(section) {
+    const f = section.filters;
+    const search = h("input", { type: "search", placeholder: "Filtrer cette page…", "aria-label": "Filtrer" });
+    search.addEventListener("input", () => {
+      f.q = P.normalizeTitle(search.value);
+      applyFilters(section);
+    });
+    const chip = (label, setName, value) => {
+      const b = h("button", { type: "button", class: "cpbx-chip", "aria-pressed": "false", dataset: { cpbxChip: setName, value } }, label);
+      return b;
+    };
+    const sort = h(
+      "select",
+      { "aria-label": "Trier" },
+      h("option", { value: "site" }, "Ordre du site"),
+      h("option", { value: "seeds" }, "Plus de seeders"),
+      h("option", { value: "year" }, "Plus récents (année)"),
+      h("option", { value: "title" }, "Titre A → Z"),
+      h("option", { value: "versions" }, "Plus de versions")
+    );
+    sort.addEventListener("change", () => {
+      f.sort = sort.value;
+      applyFilters(section);
+    });
+    section.stats = h("span", { class: "cpbx-stats" });
+    return h(
+      "div",
+      { class: "cpbx-toolbar" },
+      search,
+      h("div", { class: "cpbx-chips" }, h("span", { class: "cpbx-chips-label" }, "Qualité"), chip("4K", "res", "4K"), chip("1080p", "res", "1080p"), chip("720p", "res", "720p")),
+      h("div", { class: "cpbx-chips" }, h("span", { class: "cpbx-chips-label" }, "Langue"), chip("VF", "lang", "VF"), chip("MULTI", "lang", "MULTI"), chip("VOSTFR", "lang", "VOSTFR")),
+      sort,
+      section.stats
+    );
+  }
+
+  function itemMatches(it, f) {
+    const p = it.parsed;
+    if (f.res.size && !f.res.has(p.resolution)) return false;
+    if (f.lang.size) {
+      const ok =
+        (f.lang.has("VF") && p.languages.some((l) => FRENCH_AUDIO.has(l))) ||
+        (f.lang.has("MULTI") && p.languages.includes("MULTI")) ||
+        (f.lang.has("VOSTFR") && p.languages.includes("VOSTFR"));
+      if (!ok) return false;
+    }
+    return true;
+  }
+
+  function applyFilters(section) {
+    const f = section.filters;
+    const entries = [...section.cards.entries()];
+    let visible = 0;
+    let torrents = 0;
+    for (const [group, card] of entries) {
+      const show = (!f.q || card.dataset.search.includes(f.q)) && group.items.some((it) => itemMatches(it, f));
+      card.hidden = !show;
+      if (show) {
+        visible++;
+        torrents += group.items.length;
+      }
+    }
+    const cmp = {
+      site: (a, b) => a[0].order - b[0].order,
+      seeds: (a, b) => groupSummary(b[0]).seeds - groupSummary(a[0]).seeds,
+      year: (a, b) => (b[0].year || 0) - (a[0].year || 0) || a[0].order - b[0].order,
+      title: (a, b) => a[0].title.localeCompare(b[0].title, "fr", { sensitivity: "base" }),
+      versions: (a, b) => b[0].items.length - a[0].items.length || a[0].order - b[0].order,
+    }[f.sort];
+    entries.sort(cmp);
+    const frag = document.createDocumentFragment();
+    for (const [, card] of entries) frag.append(card);
+    section.grid.append(frag);
+    let empty = section.grid.querySelector(".cpbx-empty");
+    if (!visible && !empty) section.grid.append(h("div", { class: "cpbx-empty" }, "Aucun résultat avec ces filtres."));
+    else if (visible && empty) empty.remove();
+    if (section.stats) section.stats.textContent = `${visible} titre${visible > 1 ? "s" : ""} · ${torrents} torrent${torrents > 1 ? "s" : ""}`;
+  }
+
+  /* ---------------- Infinite scroll ---------------- */
+  function nextPageUrl(doc, base) {
+    const pag = doc.querySelector(".pagination");
+    if (!pag) return null;
+    const current = pag.querySelector("li.disabled, li.active");
+    let li = current ? current.nextElementSibling : null;
+    while (li && !li.querySelector("a[href]")) li = li.nextElementSibling;
+    const a = li && li.querySelector("a[href]");
+    if (!a) return null;
+    const href = a.getAttribute("href");
+    if (!href || href === "#") return null;
+    return new URL(href, base).href;
+  }
+
+  function setupInfiniteScroll(section) {
+    const pag = document.querySelector(".pagination");
+    let next = nextPageUrl(document, location.href);
+    if (!pag || !next) return;
+    const seen = new Set([location.href]);
+    const status = h("span", null);
+    const btn = h("button", { type: "button", dataset: { cpbxAction: "more" } }, "Charger la suite");
+    const more = h("div", { class: "cpbx-more" }, btn, status);
+    section.el.append(more);
+    pag.closest("ul, div")?.style.setProperty("display", "none");
+    let busy = false;
+
+    async function load() {
+      if (busy || !next) return;
+      busy = true;
+      btn.hidden = true;
+      status.textContent = "Chargement…";
+      try {
+        const url = next;
+        seen.add(url);
+        const res = await fetch(url, { credentials: "include" });
+        const html = await res.text();
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const table = doc.querySelector("table.table-corps");
+        const items = table ? readRows(table, url) : [];
+        addItems(section, items);
+        next = nextPageUrl(doc, url);
+        if (next && seen.has(next)) next = null;
+        status.textContent = "";
+        if (!next || !items.length) {
+          status.textContent = "Fin de la liste.";
+          io.disconnect();
+        } else btn.hidden = false;
+      } catch (e) {
+        status.textContent = "Erreur de chargement. ";
+        btn.hidden = false;
+      }
+      busy = false;
+      // Still visible? keep going.
+      requestAnimationFrame(() => {
+        if (next && more.getBoundingClientRect().top < window.innerHeight + 800) load();
+      });
+    }
+    clickHandlers.push((e) => {
+      if (e.target.closest('[data-cpbx-action="more"]')) load();
+    });
+    const io = new IntersectionObserver((entries) => entries.some((x) => x.isIntersecting) && load(), { rootMargin: "800px 0px" });
+    io.observe(more);
+  }
+
+  /* ---------------- Modal ---------------- */
+  let modalEl = null;
+  let lastFocus = null;
+
+  function closeModal() {
+    if (!modalEl) return;
+    modalEl.remove();
+    modalEl = null;
+    document.documentElement.classList.remove("cpbx-modal-open");
+    if (lastFocus) lastFocus.focus({ preventScroll: true });
+  }
+
+  function badgeRow(p) {
+    const b = [];
+    if (p.resolution) b.push(h("span", { class: "cpbx-badge cpbx-badge-res" + (p.resolution === "4K" ? " cpbx-badge-4k" : "") }, p.resolution));
+    if (p.hdr) b.push(h("span", { class: "cpbx-badge cpbx-badge-hdr" }, "HDR"));
+    if (p.source) b.push(h("span", { class: "cpbx-badge" }, p.source));
+    for (const l of p.languages) b.push(h("span", { class: "cpbx-badge cpbx-badge-lang" }, l));
+    if (p.codec) b.push(h("span", { class: "cpbx-badge" }, p.codec));
+    return h("div", { class: "cpbx-v-badges" }, b);
+  }
+
+  function openModal(group) {
+    closeModal();
+    lastFocus = document.activeElement;
+    const items = sortedItems(group);
+    const best = bestItem(group);
+    const isSeries = group.season !== null && group.season !== undefined;
+
+    const posterImg = h("img", { alt: "", referrerpolicy: "no-referrer" });
+    const poster = h(
+      "div",
+      { class: "cpbx-modal-poster" },
+      h("div", { class: "cpbx-ph" }, h("div", { class: "cpbx-ph-initials" }, initials(group.title)), group.title)
+    );
+    poster.style.setProperty("--cpbx-ph", placeholderBg(group.title));
+    const bg = h("div", { class: "cpbx-modal-bg" });
+    const desc = h("div", { class: "cpbx-modal-desc" }, "Chargement de la fiche…");
+    const tags = h("div", { class: "cpbx-modal-tags" });
+    const sum = groupSummary(group);
+    for (const r of sum.resolutions) tags.append(h("span", { class: "cpbx-badge cpbx-badge-res" + (r === "4K" ? " cpbx-badge-4k" : "") }, r));
+    for (const l of sum.langs) tags.append(h("span", { class: "cpbx-badge cpbx-badge-lang" }, l));
+
+    const setCover = (url) => {
+      if (!url) return;
+      posterImg.src = url;
+      posterImg.onerror = () => posterImg.remove();
+      if (!posterImg.isConnected) poster.append(posterImg);
+      poster.querySelector(".cpbx-ph")?.remove();
+      bg.style.backgroundImage = `url("${url.replace(/"/g, "%22")}")`;
+    };
+    if (group.cover) setCover(group.cover);
+
+    const tbody = h("tbody");
+    const rows = new Map();
+    for (const it of items) {
+      const dlBtn = h("a", { class: "cpbx-btn cpbx-btn-primary", href: it.url, "aria-disabled": "true", title: "Télécharger le .torrent" }, "⬇ Torrent");
+      const tr = h(
+        "tr",
+        { class: it === best && items.length > 1 ? "cpbx-best" : null },
+        isSeries ? h("td", { class: "cpbx-v-ep" }, it.parsed.episode !== null ? "E" + String(it.parsed.episode).padStart(2, "0") : "Saison") : null,
+        h("td", null, badgeRow(it.parsed), h("div", { class: "cpbx-v-name" }, it.name)),
+        h("td", { class: "cpbx-num" }, it.sizeText),
+        h("td", { class: "cpbx-num cpbx-seed", title: "Seeders" }, String(it.seeds)),
+        h("td", { class: "cpbx-num cpbx-leech", title: "Leechers" }, String(it.leech)),
+        h("td", { class: "cpbx-actions" }, h("a", { class: "cpbx-btn", href: it.url, title: "Ouvrir la fiche du torrent" }, "Fiche"), dlBtn)
+      );
+      rows.set(it, dlBtn);
+      tbody.append(tr);
+    }
+
+    const table = h(
+      "table",
+      { class: "cpbx-variants" },
+      h(
+        "thead",
+        null,
+        h(
+          "tr",
+          null,
+          isSeries ? h("th", null, "Ép.") : null,
+          h("th", null, "Version"),
+          h("th", { class: "cpbx-num" }, "Taille"),
+          h("th", { class: "cpbx-num" }, "Seed"),
+          h("th", { class: "cpbx-num" }, "Leech"),
+          h("th", null, "")
+        )
+      ),
+      tbody
+    );
+
+    const closeBtn = h("button", { type: "button", class: "cpbx-close", "aria-label": "Fermer", dataset: { cpbxAction: "close" } }, "×");
+    const modal = h(
+      "div",
+      { class: "cpbx-modal", role: "dialog", "aria-modal": "true", "aria-label": group.title },
+      closeBtn,
+      h(
+        "div",
+        { class: "cpbx-modal-hero" },
+        bg,
+        poster,
+        h(
+          "div",
+          { class: "cpbx-modal-meta" },
+          h("h2", null, group.title),
+          h("div", { class: "cpbx-modal-alt" }, subtitleOf(group)),
+          tags,
+          desc
+        )
+      ),
+      h(
+        "div",
+        { class: "cpbx-variants-wrap" },
+        h("div", { class: "cpbx-variants-title" }, items.length > 1 ? `${items.length} versions disponibles` : "1 version"),
+        table
+      )
+    );
+    modalEl = h("div", { class: "cpbx-modal-backdrop", dataset: { cpbxAction: "backdrop" } }, modal);
+    document.body.append(modalEl);
+    document.documentElement.classList.add("cpbx-modal-open");
+    closeBtn.focus({ preventScroll: true });
+
+    // Header details from the best torrent.
+    getDetail(best, true)
+      .then((d) => {
+        if (!modalEl) return;
+        desc.textContent = d.desc || "";
+        if (d.genres) tags.append(...d.genres.split(/\s*,\s*/).filter(Boolean).map((g) => h("span", { class: "cpbx-badge" }, g)));
+        if (!group.cover && d.cover) {
+          group.cover = d.cover;
+          const card = findCard(group);
+          if (card) applyCover(card, d.cover);
+        }
+        setCover(group.cover || d.cover);
+      })
+      .catch(() => {
+        desc.textContent = "";
+      });
+
+    // Direct download links for every version.
+    for (const [it, btn] of rows) {
+      getDetail(it, true)
+        .then((d) => {
+          if (d.download) {
+            btn.href = d.download;
+            btn.removeAttribute("aria-disabled");
+          } else if (d.magnet) {
+            btn.href = d.magnet;
+            btn.textContent = "🧲 Magnet";
+            btn.removeAttribute("aria-disabled");
+          }
+          if (!group.cover && d.cover) {
+            group.cover = d.cover;
+            setCover(d.cover);
+          }
+        })
+        .catch(() => btn.removeAttribute("aria-disabled"));
+    }
+  }
+
+  function findCard(group) {
+    for (const s of sections) if (s.cards.has(group)) return s.cards.get(group);
+    return null;
+  }
+
+  /* ---------------- Global click handling ---------------- */
+  const sections = [];
+
+  clickHandlers.push((e) => {
+    const t = e.target;
+    // Modal
+    if (modalEl && modalEl.contains(t)) {
+      const action = t.closest("[data-cpbx-action]")?.dataset.cpbxAction;
+      if (action === "close" || (action === "backdrop" && t === modalEl)) {
+        e.preventDefault();
+        closeModal();
+      }
+      return; // links inside the modal navigate normally
+    }
+    // Chips
+    const chipEl = t.closest("[data-cpbx-chip]");
+    if (chipEl) {
+      const secEl = chipEl.closest(".cpbx-section");
+      const section = sections.find((s) => s.el === secEl);
+      if (!section) return;
+      const set = section.filters[chipEl.dataset.cpbxChip];
+      const v = chipEl.dataset.value;
+      if (set.has(v)) set.delete(v);
+      else set.add(v);
+      chipEl.setAttribute("aria-pressed", String(set.has(v)));
+      applyFilters(section);
+      return;
+    }
+    // Cards: plain left click opens the modal; ctrl/cmd/shift-click keeps the link behaviour.
+    const card = t.closest(".cpbx-card");
+    if (card && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+      const ref = groupRefs.get(card);
+      if (!ref) return;
+      e.preventDefault();
+      openModal(ref.group);
+    }
+  });
+
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key === "Escape" && modalEl) {
+        e.stopPropagation();
+        closeModal();
+      }
+    },
+    true
+  );
+
+  /* ---------------- Click-jacking overlays ---------------- */
+  // The site's ad scripts add an invisible full-screen <div> on top of everything:
+  // the first click anywhere opens an ad. Neutralise those.
+  function isClickTrap(el) {
+    if (!(el instanceof HTMLElement) || el.closest(".cpbx-modal-backdrop") || el.children.length || el.textContent.trim()) return false;
+    const cs = getComputedStyle(el);
+    if (cs.position !== "fixed" && cs.position !== "absolute") return false;
+    if ((parseInt(cs.zIndex, 10) || 0) < 10000) return false;
+    const r = el.getBoundingClientRect();
+    const covers = r.width >= innerWidth * 0.5 && r.height >= innerHeight * 0.5;
+    const transparent = cs.backgroundColor === "transparent" || /rgba\(.*,\s*0(\.0+)?\)$/.test(cs.backgroundColor) || parseFloat(cs.opacity) < 0.05;
+    return covers && transparent && cs.backgroundImage === "none";
+  }
+  function killTraps(root) {
+    for (const el of root.children) {
+      if (isClickTrap(el)) {
+        el.style.setProperty("display", "none", "important");
+        el.style.setProperty("pointer-events", "none", "important");
+      }
+    }
+  }
+  function watchClickTraps() {
+    killTraps(document.body);
+    new MutationObserver((muts) => {
+      if (muts.some((m) => m.addedNodes.length || m.type === "attributes")) killTraps(document.body);
+    }).observe(document.body, { childList: true, subtree: false, attributes: true, attributeFilter: ["style"] });
+  }
+
+  /* ---------------- Boot ---------------- */
+  function injectCss() {
+    if (document.getElementById("cpbx-style")) return;
+    const style = document.createElement("style");
+    style.id = "cpbx-style";
+    style.textContent = globalThis.CPBX_CSS || "";
+    (document.head || document.documentElement).append(style);
+  }
+
+  async function boot() {
+    settings = await loadSettings();
+    if (!settings.enabled) return;
+
+    const wrapperTarget = window === window.top ? detectWrapper() : null;
+    if (wrapperTarget) {
+      if (settings.escapeWrapper) location.replace(wrapperTarget);
+      return;
+    }
+    if (!detectSite()) return;
+
+    const root = document.documentElement;
+    root.classList.add("cpbx-on");
+    if (settings.theme === "light") root.classList.add("cpbx-light");
+    if (settings.hideAds) root.classList.add("cpbx-noads");
+    if (settings.hideSidebar) root.classList.add("cpbx-nosidebar");
+    injectCss();
+    if (settings.cardSize === "s") root.style.setProperty("--cpbx-card-w", "135px");
+    if (settings.cardSize === "l") root.style.setProperty("--cpbx-card-w", "210px");
+
+    if (settings.hideAds) watchClickTraps();
+    setupPosterObserver();
+    const tables = [...document.querySelectorAll("table.table-corps")];
+    const main = tables.length === 1;
+    for (const t of tables) {
+      const s = enhanceTable(t, { main });
+      if (s) sections.push(s);
+    }
+    if (main && sections[0] && settings.infiniteScroll) setupInfiniteScroll(sections[0]);
+    pruneCache();
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
+})();

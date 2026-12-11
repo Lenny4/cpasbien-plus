@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Cpasbien+</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="../icons/icon48.png" alt="" width="32" height="32">
+    <div>
+      <h1>Cpasbien+</h1>
+      <p class="muted">Une interface plus agréable pour Cpasbien</p>
+    </div>
+  </header>
+
+  <form id="settings">
+    <label class="row main">
+      <span>Activer l'extension</span>
+      <input type="checkbox" name="enabled">
+    </label>
+    <fieldset>
+      <label class="row"><span>Afficher les affiches</span><input type="checkbox" name="posters"></label>
+      <label class="row"><span>Regrouper les versions d'un même film</span><input type="checkbox" name="grouping"></label>
+      <label class="row"><span>Défilement infini</span><input type="checkbox" name="infiniteScroll"></label>
+      <label class="row"><span>Masquer les pubs et faux avertissements</span><input type="checkbox" name="hideAds"></label>
+      <label class="row"><span>Masquer la colonne « Top »</span><input type="checkbox" name="hideSidebar"></label>
+      <label class="row"><span>Quitter la page « cadre » à pubs (ww1.click…)</span><input type="checkbox" name="escapeWrapper"></label>
+      <label class="row"><span>Thème</span>
+        <select name="theme">
+          <option value="dark">Sombre</option>
+          <option value="light">Clair</option>
+        </select>
+      </label>
+      <label class="row"><span>Taille des affiches</span>
+        <select name="cardSize">
+          <option value="s">Petite</option>
+          <option value="m">Moyenne</option>
+          <option value="l">Grande</option>
+        </select>
+      </label>
+    </fieldset>
+  </form>
+
+  <p id="saved" class="muted" aria-live="polite"></p>
+
+  <footer>
+    <button type="button" id="clear-cache">Vider le cache des affiches</button>
+    <span id="cache-info" class="muted"></span>
+  </footer>
+  <script src="popup.js"></script>
+</body>
+</html>

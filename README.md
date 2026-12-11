@@ -1,0 +1,88 @@
+# Cpasbien+
+
+Extension **Chrome / Firefox** qui rend le site Cpasbien enfin agréable à utiliser.
+
+| Avant | Après |
+|---|---|
+| Une liste de noms de fichiers illisibles (`The.Raid.2026.FRENCH.1080p.WEB.H264-SUPERFLU`) | Une grille d'**affiches** avec des titres propres |
+| Le même film affiché 3, 4, parfois 19 fois (une ligne par torrent) | **Une seule carte par film**, avec toutes ses versions regroupées |
+| Il faut ouvrir chaque fiche pour savoir ce qu'on télécharge | Qualité (4K / 1080p / 720p, HDR), langue (MULTI, VF, VOSTFR), source et codec en badges |
+| Pagination de 50 lignes | Défilement infini |
+| Un clic n'importe où ouvre une pub en popup | Les calques invisibles « piège à clic » et les pubs sont neutralisés |
+
+## Fonctionnalités
+
+- **Affiches** : récupérées depuis la fiche de chaque torrent (chargées seulement quand elles apparaissent à l'écran, puis gardées en cache 30 jours).
+- **Regroupement des versions** : `The.Raid.2026.French.WEBRIP`, `The.Raid.2026.FRENCH.1080p.WEB.H264` et `The.Raid.2026.French.720P.WEBRIP` deviennent une seule carte « The Raid · 2026 · 3 versions ». Les séries sont regroupées par saison (les épisodes sont listés dans la fenêtre de détail).
+- **Fenêtre de détail** au clic sur une carte : grande affiche, synopsis, genres, et un tableau de toutes les versions (taille, seeders, leechers) avec un bouton **⬇ Torrent** direct pour chacune.
+  Ctrl/Cmd + clic ou clic molette ouvre toujours la fiche d'origine dans un nouvel onglet.
+- **Filtres et tri** sur la page : recherche instantanée, qualité (4K / 1080p / 720p), langue (VF / MULTI / VOSTFR), tri par seeders, année, titre ou nombre de versions.
+- **Défilement infini** sur les catégories, le top et les recherches.
+- **Moins de pubs** : masque les bannières, le faux avertissement « VPN », et désactive le calque transparent plein écran qui ouvre une popup au premier clic. Les clics dans l'interface de l'extension n'atteignent jamais les scripts de pub du site.
+- **Sort du cadre à pubs** : si vous arrivez par une adresse du type `ww1.click/cpasbien/` (une page qui affiche le vrai site dans une iframe entourée de pubs), l'extension vous redirige directement vers le vrai site.
+- Thème sombre (ou clair), taille des affiches réglable.
+
+Tout se règle depuis l'icône de l'extension.
+
+## Le site change d'adresse ? Pas de problème
+
+Cpasbien change régulièrement de domaine (`cpasbien8.cc`, …) et passe par des pages relais (`ww1.click/cpasbien/`, …).
+L'extension ne dépend **pas** de l'adresse : elle reconnaît le site à la structure de ses pages (formulaire de recherche, liste de torrents). Sur tous les autres sites, elle ne fait rien (elle vérifie deux sélecteurs et s'arrête).
+
+C'est pour ça qu'elle demande l'accès à « tous les sites ». Elle n'envoie aucune donnée nulle part : pas de serveur, pas d'analytics. Les seules requêtes qu'elle fait sont vers le site Cpasbien lui-même (pour lire les fiches) et l'affichage des images d'affiche qu'il référence.
+
+## Installation
+
+### Depuis une release
+
+Téléchargez le zip correspondant à votre navigateur dans les [Releases](../../releases).
+
+**Chrome / Edge / Brave / Opera**
+1. Dézippez `cpasbien-plus-chrome-x.y.z.zip` dans un dossier.
+2. Ouvrez `chrome://extensions`, activez le **Mode développeur** (en haut à droite).
+3. **Charger l'extension non empaquetée** → choisissez le dossier.
+
+**Firefox**
+1. Ouvrez `about:debugging#/runtime/this-firefox`.
+2. **Charger un module complémentaire temporaire…** → choisissez `cpasbien-plus-firefox-x.y.z.zip` (ou le `manifest.json` du dossier `extension/`).
+3. Dans `about:addons` → Cpasbien+ → **Permissions**, autorisez l'accès à tous les sites si ce n'est pas déjà fait.
+
+> Un module chargé ainsi disparaît au redémarrage de Firefox. Pour une installation permanente, il faut une version signée par Mozilla (via [addons.mozilla.org](https://addons.mozilla.org/developers/), même en distribution non listée), ou Firefox Developer Edition / Nightly avec `xpinstall.signatures.required` à `false`.
+
+### Depuis les sources
+
+```bash
+git clone https://github.com/Lenny4/cpasbien-plus.git
+cd cpasbien-plus
+npm test          # tests du parseur de noms de release
+npm run build     # crée dist/cpasbien-plus-{chrome,firefox}-x.y.z.zip
+```
+
+Pour développer, chargez directement le dossier `extension/` (Chrome : « Charger l'extension non empaquetée », Firefox : `manifest.json` dans `about:debugging`) puis rechargez la page après chaque modification.
+
+## Structure
+
+```
+extension/
+  manifest.json      Manifest V3, commun à Chrome et Firefox
+  src/parser.js      Analyse des noms de release (titre, année, saison, qualité, langue…) et regroupement
+  src/content.js     Détection du site, grille, fenêtre de détail, cache, défilement infini, anti-popup
+  src/styles.js      CSS (injecté uniquement sur le site détecté)
+  popup/             Réglages
+  icons/
+scripts/build.mjs    Construit les zips Chrome et Firefox (sans dépendance)
+scripts/make_icons.py Génère les icônes (Pillow)
+tests/               Tests du parseur (node --test, sans dépendance)
+```
+
+## Le site a changé et l'extension ne marche plus ?
+
+Ouvrez une issue avec l'adresse du site et ce qui ne marche plus. Les points d'accroche sont regroupés dans `src/content.js` (`detectSite`, `detectWrapper`, `readRows`, `parseDetail`) : c'est en général là qu'il faut adapter un sélecteur.
+
+## Avertissement
+
+Ce projet ne fait qu'améliorer l'affichage d'un site tiers ; il n'héberge, ne référence et ne distribue aucun contenu, et n'est pas affilié au site. Respectez la législation de votre pays en matière de droit d'auteur.
+
+## Licence
+
+[MIT](LICENSE)
