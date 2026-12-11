@@ -651,6 +651,10 @@
     let next = nextPageUrl(document, location.href);
     if (!pag || !next) return;
     const seen = new Set([location.href]);
+    // Torrents already in the list: the site sometimes answers a page with an
+    // earlier one (page 1 for page 2), which must not end the list.
+    const firstTable = document.querySelector("table.table-corps");
+    const known = new Set(firstTable ? readRows(firstTable, location.href).map((it) => it.url) : []);
     const status = h("span", null);
     const btn = h("button", { type: "button", dataset: { cpbxAction: "more" } }, "Charger la suite");
     const more = h("div", { class: "cpbx-more" }, btn, status);
@@ -667,8 +671,9 @@
     const saved = navigationType() === "back_forward" ? readSession(LIST_KEY) : null;
     const savedY = navigationType() === "back_forward" ? readSession(LIST_KEY + ":y") : null;
     if (saved && Array.isArray(saved.extra) && saved.extra.length) {
-      addItems(section, saved.extra.map(makeItem));
-      state.extra = saved.extra;
+      const extra = saved.extra.filter((it) => it && !known.has(it.url) && known.add(it.url));
+      addItems(section, extra.map(makeItem));
+      state.extra = extra;
       next = saved.next || null;
       (saved.seen || []).forEach((u) => seen.add(u));
       if (!next) {
@@ -700,19 +705,34 @@
       status.textContent = "Chargement…";
       try {
         const url = next;
+        let items = [];
+        let after = null;
+        for (let attempt = 0; ; attempt++) {
+          const res = await fetch(url, { credentials: "include", cache: attempt ? "reload" : "default" });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+          const table = doc.querySelector("table.table-corps");
+          const rows = table ? readRows(table, url) : [];
+          after = nextPageUrl(doc, url);
+          items = rows.filter((it) => !known.has(it.url));
+          // A page we already have (stale answer): its "next" points back to a loaded page.
+          const stale = rows.length > 0 && (!items.length || (after && seen.has(after)));
+          if (!stale) break;
+          if (attempt >= 3) {
+            // Really a page of repeats, but the list goes on: carry on past it.
+            if (after && !seen.has(after)) break;
+            throw new Error("stale page");
+          }
+          await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+        }
         seen.add(url);
-        const res = await fetch(url, { credentials: "include" });
-        const html = await res.text();
-        const doc = new DOMParser().parseFromString(html, "text/html");
-        const table = doc.querySelector("table.table-corps");
-        const items = table ? readRows(table, url) : [];
+        items.forEach((it) => known.add(it.url));
         addItems(section, items);
-        next = nextPageUrl(doc, url);
-        if (next && seen.has(next)) next = null;
+        next = after && !seen.has(after) ? after : null;
         state.extra.push(...items.map(rawItem));
         saveState();
         status.textContent = "";
-        if (!next || !items.length) {
+        if (!next) {
           status.textContent = "Fin de la liste.";
           io.disconnect();
         } else btn.hidden = false;
