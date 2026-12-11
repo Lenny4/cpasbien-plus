@@ -80,6 +80,82 @@ const aiInfo = document.getElementById("ai-info");
 const aiInstall = document.getElementById("ai-install");
 const aiProgress = document.getElementById("ai-progress");
 
+// The download goes on in Chrome when this menu is closed: its progress is kept
+// in storage so that the menu shows it again when reopened.
+const DL_KEY = "aiDownload";
+const DL_MAX_AGE = 3 * 3600e3;
+let pollTimer = null;
+let watching = false;
+
+async function readDownload() {
+  const d = (await ext.storage.local.get(DL_KEY))[DL_KEY];
+  return d && Date.now() - d.started < DL_MAX_AGE ? d : null;
+}
+let lastSaved = 0;
+function saveProgress(loaded) {
+  if (loaded < 1 && Date.now() - lastSaved < 1000) return;
+  lastSaved = Date.now();
+  readDownload().then((d) => ext.storage.local.set({ [DL_KEY]: { started: d ? d.started : Date.now(), loaded } }));
+}
+
+function showProgress(loaded) {
+  aiProgress.hidden = false;
+  if (typeof loaded === "number" && loaded > 0) {
+    aiProgress.value = loaded;
+    aiInfo.textContent = `Téléchargement de l'IA locale : ${Math.floor(loaded * 100)} %… (vous pouvez fermer ce menu, Chrome continue)`;
+  } else {
+    aiProgress.removeAttribute("value"); // indeterminate
+    aiInfo.textContent = "Téléchargement de l'IA locale en cours… (vous pouvez fermer ce menu, Chrome continue)";
+  }
+}
+
+// Follow a download Chrome is doing: progress events when Chrome lets us attach
+// to it, otherwise the last known progress and a check every few seconds.
+function watchDownload(last) {
+  aiInstall.hidden = true;
+  showProgress(last);
+  if (watching) return;
+  watching = true;
+  LanguageModel.create({
+    ...AI_OPTIONS,
+    monitor(m) {
+      m.addEventListener("downloadprogress", (e) => {
+        showProgress(e.loaded);
+        saveProgress(e.loaded);
+      });
+    },
+  })
+    .then((session) => {
+      session.destroy();
+      finishDownload();
+    })
+    .catch(() => {
+      /* no click to vouch for it: the polling below follows the download */
+    });
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    let status;
+    try {
+      status = await LanguageModel.availability(AI_OPTIONS);
+    } catch (e) {
+      return;
+    }
+    if (status === "available") finishDownload();
+    else {
+      const d = await readDownload();
+      if (d && d.loaded > (aiProgress.value || 0)) showProgress(d.loaded);
+    }
+  }, 3000);
+}
+
+async function finishDownload() {
+  clearInterval(pollTimer);
+  watching = false;
+  await ext.storage.local.remove(DL_KEY);
+  aiProgress.hidden = true;
+  refreshAi();
+}
+
 async function refreshAi() {
   const on = form.elements.aiLocal.checked && form.elements.discover.checked;
   aiBox.hidden = !on;
@@ -95,8 +171,13 @@ async function refreshAi() {
   } catch (e) {
     status = "unavailable";
   }
-  if (status === "available") aiInfo.textContent = "✓ IA locale prête (Gemini Nano). Elle tourne sur votre ordinateur : rien n'est envoyé à un serveur.";
-  else if (status === "downloadable" || status === "downloading") {
+  const dl = await readDownload();
+  if (status === "available") {
+    if (dl) ext.storage.local.remove(DL_KEY);
+    aiProgress.hidden = true;
+    aiInfo.textContent = "✓ IA locale prête (Gemini Nano). Elle tourne sur votre ordinateur : rien n'est envoyé à un serveur.";
+  } else if (status === "downloading" || (status === "downloadable" && dl)) watchDownload(dl && dl.loaded);
+  else if (status === "downloadable") {
     aiInfo.textContent = "Chrome peut télécharger son IA locale gratuite (Gemini Nano, plusieurs Go, une seule fois). Sans elle, la recherche marche par mots-clés.";
     aiInstall.hidden = false;
   } else aiInfo.textContent = "Cet ordinateur ne peut pas faire tourner l'IA locale de Chrome (carte graphique, mémoire ou espace disque insuffisants). La recherche marche quand même, par mots-clés.";
@@ -104,19 +185,25 @@ async function refreshAi() {
 
 aiInstall.addEventListener("click", async () => {
   aiInstall.disabled = true;
-  aiProgress.hidden = false;
-  aiInfo.textContent = "Téléchargement en cours… (vous pouvez fermer ce menu, Chrome continue)";
+  await ext.storage.local.set({ [DL_KEY]: { started: Date.now(), loaded: 0 } });
+  watching = true;
+  showProgress(0);
   try {
     const session = await LanguageModel.create({
       ...AI_OPTIONS,
       monitor(m) {
-        m.addEventListener("downloadprogress", (e) => (aiProgress.value = e.loaded));
+        m.addEventListener("downloadprogress", (e) => {
+          showProgress(e.loaded);
+          saveProgress(e.loaded);
+        });
       },
     });
     session.destroy();
-    aiProgress.hidden = true;
-    refreshAi();
+    aiInstall.disabled = false;
+    finishDownload();
   } catch (e) {
+    watching = false;
+    await ext.storage.local.remove(DL_KEY);
     aiProgress.hidden = true;
     aiInstall.disabled = false;
     aiInfo.textContent = "Le téléchargement a échoué : " + ((e && e.message) || e);
