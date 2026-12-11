@@ -1161,6 +1161,33 @@
     return r;
   }
 
+  /**
+   * Wikidata query. Sent from the page: Wikidata answers 403 to the same request
+   * coming from the extension's service worker. Wikidata allows any origin (CORS),
+   * no cookies and no referrer are sent. The background script is a fallback.
+   */
+  async function sparqlQuery(query, attempt = 0) {
+    let res;
+    try {
+      res = await fetch("https://query.wikidata.org/sparql", {
+        method: "POST",
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        headers: { Accept: "application/sparql-results+json", "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ query }),
+      });
+    } catch (e) {
+      return (await bgCall({ type: "cpbx:sparql", query })).bindings;
+    }
+    if ((res.status === 429 || res.status >= 500) && attempt < 1) {
+      await new Promise((r) => setTimeout(r, 3000));
+      return sparqlQuery(query, attempt + 1);
+    }
+    if (res.status === 403) return (await bgCall({ type: "cpbx:sparql", query })).bindings;
+    if (!res.ok) throw new Error(res.status === 429 ? "Wikidata est surchargé, réessayez dans une minute." : "Wikidata a répondu " + res.status);
+    return (await res.json()).results.bindings;
+  }
+
   async function understand(text) {
     const kw = D.parseQuery(text);
     if (!settings.aiLocal) return { intent: kw, by: "kw" };
@@ -1180,7 +1207,7 @@
     const key = "w:" + JSON.stringify(intent);
     const cached = (await store.get(key))[key];
     if (cached && Date.now() - cached.t < DISCOVER_TTL) return cached.res;
-    const res = await D.discover(intent, async (query) => (await bgCall({ type: "cpbx:sparql", query })).bindings, { max: 90 });
+    const res = await D.discover(intent, sparqlQuery, { max: 90 });
     if (!res.error) store.set({ [key]: { res, t: Date.now() } }).catch(() => {});
     return res;
   }

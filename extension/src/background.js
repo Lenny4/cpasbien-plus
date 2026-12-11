@@ -60,7 +60,10 @@ async function sparql(query, attempt = 0) {
       await new Promise((r) => setTimeout(r, wait));
       return sparql(query, attempt + 1);
     }
-    if (!res.ok) throw new Error(res.status === 429 ? "Wikidata est surchargé, réessayez dans une minute." : "Wikidata a répondu " + res.status);
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => "")).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+      throw new Error(res.status === 429 ? "Wikidata est surchargé, réessayez dans une minute." : "Wikidata a répondu " + res.status + (detail ? " (" + detail + ")" : ""));
+    }
     const json = await res.json();
     return json.results.bindings;
   } catch (e) {
