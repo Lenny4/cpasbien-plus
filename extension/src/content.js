@@ -559,9 +559,14 @@
       versions: (a, b) => b[0].items.length - a[0].items.length || a[0].order - b[0].order,
     }[f.sort];
     entries.sort(cmp);
-    const frag = document.createDocumentFragment();
-    for (const [, card] of entries) frag.append(card);
-    section.grid.append(frag);
+    // Only touch the DOM when the order actually changed (moving hundreds of
+    // cards around while the user scrolls is useless and can upset scrolling).
+    const current = [...section.grid.children].filter((el) => el.classList.contains("cpbx-card"));
+    if (current.length !== entries.length || entries.some(([, card], i) => current[i] !== card)) {
+      const frag = document.createDocumentFragment();
+      for (const [, card] of entries) frag.append(card);
+      section.grid.append(frag);
+    }
     let empty = section.grid.querySelector(".cpbx-empty");
     if (!visible && !empty) section.grid.append(h("div", { class: "cpbx-empty" }, "Aucun résultat avec ces filtres."));
     else if (visible && empty) empty.remove();
@@ -874,6 +879,36 @@
     }).observe(document.body, { childList: true, subtree: false, attributes: true, attributeFilter: ["style"] });
   }
 
+  /* ---------------- Scroll guard ---------------- */
+  // The site's ad engine periodically injects things that can throw the page
+  // back to the top. If a big upward jump happens without any user input,
+  // put the user back where they were.
+  function setupScrollGuard() {
+    let lastInput = 0;
+    let lastY = window.scrollY;
+    const mark = () => (lastInput = performance.now());
+    for (const type of ["wheel", "keydown", "mousedown", "pointerdown", "touchstart", "touchmove"]) {
+      window.addEventListener(type, mark, { capture: true, passive: true });
+    }
+    // Dragging the scrollbar: only mousedown fires at the start, so keep marking while a button is held.
+    window.addEventListener("mousemove", (e) => e.buttons && mark(), { capture: true, passive: true });
+    window.addEventListener(
+      "scroll",
+      () => {
+        const y = window.scrollY;
+        const userDriven = performance.now() - lastInput < 1500;
+        if (!userDriven && !modalEl && lastY - y > 1000) {
+          console.info("[Cpasbien+] remontée de page non demandée annulée", { de: lastY, vers: y });
+          const target = lastY;
+          window.scrollTo(0, target);
+          return; // keep lastY
+        }
+        lastY = y;
+      },
+      { passive: true }
+    );
+  }
+
   /* ---------------- Boot ---------------- */
   function injectCss() {
     if (document.getElementById("cpbx-style")) return;
@@ -904,6 +939,7 @@
     if (settings.cardSize === "l") root.style.setProperty("--cpbx-card-w", "210px");
 
     if (settings.hideAds) watchClickTraps();
+    setupScrollGuard();
     setupPosterObserver();
     const tables = [...document.querySelectorAll("table.table-corps")];
     const main = tables.length === 1;

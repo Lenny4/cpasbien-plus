@@ -157,7 +157,8 @@
 :root.cpbx-on.cpbx-noads #droite > div[style*="text-align:center"],
 :root.cpbx-on.cpbx-noads iframe:not([src^="/"]):not(.cpbx-keep),
 :root.cpbx-on.cpbx-noads body > a[href*="/ad/"],
-:root.cpbx-on.cpbx-noads body > div[style*="2147483647"]:empty { display: none !important; pointer-events: none !important; }
+:root.cpbx-on.cpbx-noads body > div[style*="2147483647"]:empty,
+:root.cpbx-on.cpbx-noads body > div:not([id]):not([class]):not([style]):empty { display: none !important; pointer-events: none !important; }
 
 /* Original lists are hidden once replaced */
 :root.cpbx-on table.table-corps.cpbx-replaced { display: none !important; }
