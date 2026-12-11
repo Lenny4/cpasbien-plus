@@ -44,7 +44,7 @@ C'est pour ça qu'elle demande l'accès à « tous les sites ». Elle n'a pas de
 | Système | Navigateur | Mises à jour | Méthode |
 |---|---|---|---|
 | Ubuntu / Linux | Chrome, Chromium | ✅ automatiques | [ci-dessous](#ubuntu--linux-chrome) |
-| Windows | Chrome, Edge, Brave | ❌ manuelles | [ci-dessous](#windows-chrome-edge-brave) |
+| Windows | Chrome, Edge, Brave | ✅ automatiques (au redémarrage du navigateur) | [ci-dessous](#windows-chrome-edge-brave) |
 | Tous | Firefox | ❌ manuelles | [ci-dessous](#firefox-tous-systèmes) |
 
 ### Ubuntu / Linux (Chrome)
@@ -82,25 +82,42 @@ puis redémarrez Chrome.
 
 ### Windows (Chrome, Edge, Brave)
 
-Sous Windows, Chrome n'autorise les extensions hors Chrome Web Store qu'en **mode développeur**, sans mise à jour automatique (l'installation automatique utilisée sous Linux y est réservée aux ordinateurs d'entreprise).
+Sous Windows, Chrome n'accepte les extensions hors Chrome Web Store qu'en **mode développeur** (l'installation automatique utilisée sous Linux y est réservée aux ordinateurs d'entreprise). Un petit script s'occupe du reste : il télécharge l'extension dans un dossier fixe et la met à jour chaque jour.
 
 **Installer**
 
-1. Téléchargez `cpasbien-plus-chrome-x.y.z.zip` depuis la [dernière release](https://github.com/Lenny4/cpasbien-plus/releases/latest).
-2. Clic droit sur le zip → **Extraire tout…** → choisissez un dossier **que vous garderez**, par exemple `C:\Users\<vous>\Documents\cpasbien-plus`.
-   Chrome lit l'extension directement dans ce dossier : s'il est supprimé ou déplacé, l'extension disparaît.
-3. Ouvrez `chrome://extensions` (Edge : `edge://extensions`, Brave : `brave://extensions`).
-4. Activez le **Mode développeur** (interrupteur en haut à droite ; dans Edge, en bas à gauche).
-5. Cliquez sur **Charger l'extension non empaquetée** et sélectionnez le dossier de l'étape 2 (celui qui contient `manifest.json`).
-6. Épinglez l'icône Cpasbien+ via l'icône puzzle 🧩 de la barre d'outils pour accéder aux réglages.
+1. Ouvrez **PowerShell** (menu Démarrer → tapez `powershell` → Entrée) et collez :
 
-**Mettre à jour**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Lenny4/cpasbien-plus/main/scripts/install-windows.ps1 | iex"
+   ```
 
-1. Téléchargez le zip de la [dernière release](https://github.com/Lenny4/cpasbien-plus/releases/latest).
-2. Extrayez-le **dans le même dossier** en remplaçant les fichiers existants.
-3. Dans `chrome://extensions`, cliquez sur ↻ sur la carte Cpasbien+, puis rechargez la page du site.
+   Pas besoin de droits administrateur. Le script télécharge la dernière version dans `%LOCALAPPDATA%\cpasbien-plus\extension`, crée une tâche planifiée « Cpasbien+ mise a jour » (une fois par jour) et copie le chemin du dossier dans le presse-papiers.
 
-Vos réglages sont conservés tant que le dossier ne change pas d'emplacement.
+2. Ouvrez `chrome://extensions` (Edge : `edge://extensions`, Brave : `brave://extensions`).
+3. Activez le **Mode développeur** (interrupteur en haut à droite ; dans Edge, à gauche).
+4. Cliquez sur **Charger l'extension non empaquetée**, collez le chemin (Ctrl+V) dans la barre d'adresse de la fenêtre et validez le dossier.
+5. Épinglez l'icône Cpasbien+ via l'icône puzzle 🧩 pour accéder aux réglages.
+
+**Mises à jour** : automatiques. La tâche planifiée installe les nouvelles versions dans le même dossier ; elles sont prises en compte au **prochain redémarrage du navigateur** (ou tout de suite en cliquant sur ↻ sur la carte Cpasbien+ dans `chrome://extensions`). Journal : `%LOCALAPPDATA%\cpasbien-plus\update.log`.
+
+<details>
+<summary>Mettre à jour tout de suite / désinstaller / sans script</summary>
+
+Forcer une vérification :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\cpasbien-plus\update.ps1" -Mode update
+```
+
+Désinstaller (supprime la tâche planifiée et les fichiers ; retirez aussi l'extension dans `chrome://extensions`) :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\cpasbien-plus\update.ps1" -Mode uninstall
+```
+
+Sans script : téléchargez `cpasbien-plus-chrome-x.y.z.zip` depuis la [dernière release](https://github.com/Lenny4/cpasbien-plus/releases/latest), extrayez-le dans un dossier que vous garderez, puis suivez les étapes 2 à 4. Pour mettre à jour, extrayez la nouvelle version dans le même dossier et cliquez sur ↻.
+</details>
 
 ### Firefox (tous systèmes)
 
@@ -147,6 +164,7 @@ scripts/pack-crx.mjs Signe le paquet Chrome (.crx, format CRX3, sans dépendance
 scripts/update-manifest.mjs  Génère updates.xml (mises à jour automatiques de Chrome)
 scripts/release.mjs  npm run release -- x.y.z
 scripts/install-chrome-linux.sh  Installation Chrome Linux avec mises à jour automatiques
+scripts/install-windows.ps1      Installation Windows + tâche planifiée de mise à jour
 scripts/make_icons.py Génère les icônes (Pillow)
 tests/               Tests du parseur (node --test, sans dépendance)
 ```
