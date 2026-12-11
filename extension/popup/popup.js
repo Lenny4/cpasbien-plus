@@ -62,3 +62,66 @@ document.getElementById("clear-cache").addEventListener("click", async () => {
 
 form.addEventListener("change", save);
 load();
+
+/* ---------- "Open the site" link ---------- */
+// Relay page that always points to the site's current address (the extension
+// then leaves it for the real site). Updated by the content script whenever the
+// user goes through a relay page, as is the last address the site was seen at.
+const DEFAULT_PORTAL = "https://ww1.click/cpasbien/";
+const openBtn = document.getElementById("open-btn");
+const openInfo = document.getElementById("open-info");
+const portalInput = document.getElementById("portal-input");
+let portalUrl = DEFAULT_PORTAL;
+let lastSite = null;
+
+function openTab(url) {
+  ext.tabs.create({ url });
+  window.close();
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).host;
+  } catch (e) {
+    return url;
+  }
+}
+
+async function loadAddresses() {
+  const r = await ext.storage.local.get(["portalUrl", "lastSite"]);
+  portalUrl = r.portalUrl || DEFAULT_PORTAL;
+  lastSite = r.lastSite || null;
+  portalInput.value = portalUrl;
+  openBtn.title = portalUrl;
+  openInfo.replaceChildren();
+  if (lastSite) {
+    const a = document.createElement("a");
+    a.href = lastSite + "/home";
+    a.textContent = hostOf(lastSite);
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      openTab(lastSite + "/home");
+    });
+    openInfo.append("Via " + hostOf(portalUrl) + " · dernière adresse connue : ", a);
+  } else {
+    openInfo.textContent = "Via " + hostOf(portalUrl);
+  }
+}
+
+openBtn.addEventListener("click", () => openTab(portalUrl));
+
+document.getElementById("portal-save").addEventListener("click", async () => {
+  let url;
+  try {
+    url = new URL(portalInput.value.trim());
+    if (!/^https?:$/.test(url.protocol)) throw new Error();
+  } catch (e) {
+    saved.textContent = "Adresse invalide.";
+    return;
+  }
+  await ext.storage.local.set({ portalUrl: url.href });
+  saved.textContent = "Page relais enregistrée.";
+  loadAddresses();
+});
+
+loadAddresses();

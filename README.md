@@ -23,6 +23,7 @@ Extension **Chrome / Firefox** qui rend le site Cpasbien enfin agréable à util
 - **Plus de pages de pub au clic** : le site charge un script « 1 clic » qui ouvre une page de pub (sites de rencontre, etc.) quand on clique sur un lien. L'extension intercepte les clics avant lui : les liens marchent normalement, mais les scripts de pub ne les voient jamais. Le calque transparent plein écran posé par le site est aussi désactivé.
 - **Moins de pubs** : masque les bannières, le faux avertissement « VPN » et les encarts injectés périodiquement ; annule les remontées en haut de page qu'ils provoquent.
 - **Sort du cadre à pubs** : si vous arrivez par une adresse du type `ww1.click/cpasbien/` (une page qui affiche le vrai site dans une iframe entourée de pubs), l'extension vous redirige directement vers le vrai site.
+- **Lien « Ouvrir Cpasbien »** dans le popup, qui marche même quand le site change d'adresse : il passe par la page relais (`ww1.click/cpasbien/` par défaut), qui pointe toujours vers l'adresse actuelle. L'extension mémorise aussi la dernière adresse où elle a vu le site (lien de secours) et retient automatiquement toute nouvelle page relais par laquelle vous passez.
 - Thème sombre (ou clair), taille des affiches réglable.
 
 Tout se règle depuis l'icône de l'extension.

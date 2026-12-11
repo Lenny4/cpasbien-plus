@@ -51,3 +51,31 @@ button {
   cursor: pointer;
 }
 button:hover { border-color: var(--muted); }
+
+#open-site { margin: 0 0 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+button.primary {
+  width: 100%;
+  padding: 9px 12px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+button.primary:hover { filter: brightness(1.12); border-color: var(--accent); }
+#open-info { margin-top: 6px; }
+#open-info a { color: var(--muted); }
+details { margin-top: 6px; }
+summary { cursor: pointer; }
+.portal-edit { display: flex; gap: 6px; margin: 6px 0 4px; }
+.portal-edit input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: #0f1218;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.small { font-size: 11px; }

@@ -1122,6 +1122,17 @@
     );
   }
 
+  /* ---------------- Known addresses (popup link) ---------------- */
+  async function rememberAddresses(values) {
+    try {
+      const current = await store.get(Object.keys(values));
+      const changed = Object.entries(values).filter(([k, v]) => current[k] !== v);
+      if (changed.length) await store.set(Object.fromEntries(changed));
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
   /* ---------------- Boot ---------------- */
   function injectCss() {
     if (document.getElementById("cpbx-style")) return;
@@ -1137,10 +1148,13 @@
 
     const wrapperTarget = window === window.top ? detectWrapper() : null;
     if (wrapperTarget) {
+      // Remember this relay page and where it currently points to (used by the popup's "open the site" link).
+      await rememberAddresses({ portalUrl: location.href, lastSite: new URL(wrapperTarget).origin });
       if (settings.escapeWrapper) location.replace(wrapperTarget);
       return;
     }
     if (!detectSite()) return;
+    rememberAddresses({ lastSite: location.origin });
 
     shieldAll = !!settings.blockPopups;
     const root = document.documentElement;
