@@ -39,7 +39,20 @@ C'est pour ça qu'elle demande l'accès à « tous les sites ». Elle n'a pas de
 
 ## Installation
 
-### Depuis une release
+### Chrome sous Linux, avec mises à jour automatiques (recommandé)
+
+```bash
+git clone https://github.com/Lenny4/cpasbien-plus.git
+sudo sh cpasbien-plus/scripts/install-chrome-linux.sh
+```
+
+Redémarrez Chrome : l'extension s'installe depuis les [Releases](../../releases) GitHub, et chaque nouvelle release est installée automatiquement (Chrome vérifie toutes les quelques heures ; pour forcer : `chrome://extensions` → mode développeur → **Mettre à jour**).
+
+Le script crée une *politique* Chrome (`/etc/opt/chrome/policies/managed/cpasbien-plus.json`, et l'équivalent pour Chromium s'il est présent). Conséquences : l'extension apparaît comme « installée par une règle » (on ne peut pas la désactiver dans `chrome://extensions`) et le menu de Chrome indique « Géré par votre organisation ». Pour tout enlever : `sudo sh cpasbien-plus/scripts/install-chrome-linux.sh --uninstall`.
+
+> **Windows / macOS** : Chrome n'y accepte une extension hors Chrome Web Store, avec mises à jour, que sur un ordinateur géré par une entreprise. Il reste l'installation manuelle ci-dessous (sans mise à jour automatique).
+
+### Installation manuelle (tous systèmes, sans mise à jour automatique)
 
 Téléchargez le zip correspondant à votre navigateur dans les [Releases](../../releases).
 
@@ -64,6 +77,16 @@ npm test          # tests du parseur de noms de release
 npm run build     # crée dist/cpasbien-plus-{chrome,firefox}-x.y.z.zip
 ```
 
+### Publier une nouvelle version
+
+```bash
+npm run release -- 1.5.0
+```
+
+Met à jour la version (`manifest.json`, `package.json`), lance les tests, commite, crée le tag `v1.5.0` et pousse. GitHub Actions construit alors la release : zips Chrome/Firefox, `.crx` signé et `updates.xml` (le fichier que Chrome consulte pour les mises à jour). La signature utilise la clé privée stockée dans le secret `CRX_PRIVATE_KEY` du dépôt : c'est elle qui fixe l'identifiant de l'extension (`iainhcpemiohdbidmfobhlemfdclhjpp`). **Ne la perdez pas** : sans elle, impossible de publier une mise à jour que Chrome accepte.
+
+### Développer
+
 Pour développer, chargez directement le dossier `extension/` (Chrome : « Charger l'extension non empaquetée », Firefox : `manifest.json` dans `about:debugging`) puis rechargez la page après chaque modification.
 
 ## Structure
@@ -77,6 +100,10 @@ extension/
   popup/             Réglages
   icons/
 scripts/build.mjs    Construit les zips Chrome et Firefox (sans dépendance)
+scripts/pack-crx.mjs Signe le paquet Chrome (.crx, format CRX3, sans dépendance)
+scripts/update-manifest.mjs  Génère updates.xml (mises à jour automatiques de Chrome)
+scripts/release.mjs  npm run release -- x.y.z
+scripts/install-chrome-linux.sh  Installation Chrome Linux avec mises à jour automatiques
 scripts/make_icons.py Génère les icônes (Pillow)
 tests/               Tests du parseur (node --test, sans dépendance)
 ```

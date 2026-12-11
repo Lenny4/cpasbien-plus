@@ -10,6 +10,9 @@ const src = join(root, "extension");
 const dist = join(root, "dist");
 const manifest = JSON.parse(readFileSync(join(src, "manifest.json"), "utf8"));
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const repo = pkg.repository.url.replace(/\.git$/, "").replace("https://github.com/", "");
+// Chrome checks this file for new versions (see scripts/update-manifest.mjs and the release workflow).
+export const UPDATE_URL = `https://github.com/${repo}/releases/latest/download/updates.xml`;
 
 if (manifest.version !== pkg.version) {
   console.error(`Version mismatch: manifest.json ${manifest.version} vs package.json ${pkg.version}`);
@@ -23,6 +26,7 @@ const targets = {
   chrome: (m) => {
     delete m.browser_specific_settings; // Chrome warns about unknown keys
     if (m.background) delete m.background.scripts; // Chrome uses the service worker
+    m.update_url = UPDATE_URL; // automatic updates from the GitHub releases
     return m;
   },
   firefox: (m) => {
