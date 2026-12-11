@@ -2,6 +2,8 @@
 
 Extension **Chrome / Firefox** qui rend le site Cpasbien enfin agréable à utiliser.
 
+➡️ **[Installation](#installation)** : [Ubuntu / Linux](#ubuntu--linux-chrome) · [Windows](#windows-chrome-edge-brave) · [Firefox](#firefox-tous-systèmes)
+
 | Avant | Après |
 |---|---|
 | Une liste de noms de fichiers illisibles (`The.Raid.2026.FRENCH.1080p.WEB.H264-SUPERFLU`) | Une grille d'**affiches** avec des titres propres |
@@ -39,32 +41,73 @@ C'est pour ça qu'elle demande l'accès à « tous les sites ». Elle n'a pas de
 
 ## Installation
 
-### Chrome sous Linux, avec mises à jour automatiques (recommandé)
+| Système | Navigateur | Mises à jour | Méthode |
+|---|---|---|---|
+| Ubuntu / Linux | Chrome, Chromium | ✅ automatiques | [ci-dessous](#ubuntu--linux-chrome) |
+| Windows | Chrome, Edge, Brave | ❌ manuelles | [ci-dessous](#windows-chrome-edge-brave) |
+| Tous | Firefox | ❌ manuelles | [ci-dessous](#firefox-tous-systèmes) |
+
+### Ubuntu / Linux (Chrome)
+
+L'extension s'installe depuis les releases GitHub et **se met à jour toute seule** à chaque nouvelle version.
+
+1. Ouvrez un terminal et lancez :
+
+   ```bash
+   wget https://raw.githubusercontent.com/Lenny4/cpasbien-plus/main/scripts/install-chrome-linux.sh
+   sudo sh install-chrome-linux.sh
+   ```
+
+   Le script affiche `wrote /etc/opt/chrome/policies/managed/cpasbien-plus.json` puis `Done`.
+
+2. Redémarrez Chrome (fermez **toutes** les fenêtres).
+3. Vérifiez dans `chrome://extensions` : **Cpasbien+** apparaît, marquée comme installée par une règle. Si elle n'y est pas encore, ouvrez `chrome://policy` et cliquez sur **Actualiser les règles**.
+4. Si vous aviez déjà installé l'extension en mode développeur, supprimez cette ancienne copie dans `chrome://extensions`.
+
+C'est tout. Chrome vérifie les nouvelles versions toutes les quelques heures (pour forcer : mode développeur → **Mettre à jour** dans `chrome://extensions`).
+
+<details>
+<summary>Comment ça marche / désinstaller</summary>
+
+Le script crée une *règle* Chrome (`/etc/opt/chrome/policies/managed/cpasbien-plus.json`, et l'équivalent pour Chromium s'il est installé) qui demande à Chrome d'installer l'extension depuis `releases/latest/download/updates.xml` et de la tenir à jour. Conséquences : l'extension ne peut pas être désactivée depuis `chrome://extensions`, et le menu de Chrome indique « Géré par votre organisation ».
+
+Pour désinstaller :
 
 ```bash
-git clone https://github.com/Lenny4/cpasbien-plus.git
-sudo sh cpasbien-plus/scripts/install-chrome-linux.sh
+sudo sh install-chrome-linux.sh --uninstall
 ```
 
-Redémarrez Chrome : l'extension s'installe depuis les [Releases](../../releases) GitHub, et chaque nouvelle release est installée automatiquement (Chrome vérifie toutes les quelques heures ; pour forcer : `chrome://extensions` → mode développeur → **Mettre à jour**).
+puis redémarrez Chrome.
+</details>
 
-Le script crée une *politique* Chrome (`/etc/opt/chrome/policies/managed/cpasbien-plus.json`, et l'équivalent pour Chromium s'il est présent). Conséquences : l'extension apparaît comme « installée par une règle » (on ne peut pas la désactiver dans `chrome://extensions`) et le menu de Chrome indique « Géré par votre organisation ». Pour tout enlever : `sudo sh cpasbien-plus/scripts/install-chrome-linux.sh --uninstall`.
+### Windows (Chrome, Edge, Brave)
 
-> **Windows / macOS** : Chrome n'y accepte une extension hors Chrome Web Store, avec mises à jour, que sur un ordinateur géré par une entreprise. Il reste l'installation manuelle ci-dessous (sans mise à jour automatique).
+Sous Windows, Chrome n'autorise les extensions hors Chrome Web Store qu'en **mode développeur**, sans mise à jour automatique (l'installation automatique utilisée sous Linux y est réservée aux ordinateurs d'entreprise).
 
-### Installation manuelle (tous systèmes, sans mise à jour automatique)
+**Installer**
 
-Téléchargez le zip correspondant à votre navigateur dans les [Releases](../../releases).
+1. Téléchargez `cpasbien-plus-chrome-x.y.z.zip` depuis la [dernière release](https://github.com/Lenny4/cpasbien-plus/releases/latest).
+2. Clic droit sur le zip → **Extraire tout…** → choisissez un dossier **que vous garderez**, par exemple `C:\Users\<vous>\Documents\cpasbien-plus`.
+   Chrome lit l'extension directement dans ce dossier : s'il est supprimé ou déplacé, l'extension disparaît.
+3. Ouvrez `chrome://extensions` (Edge : `edge://extensions`, Brave : `brave://extensions`).
+4. Activez le **Mode développeur** (interrupteur en haut à droite ; dans Edge, en bas à gauche).
+5. Cliquez sur **Charger l'extension non empaquetée** et sélectionnez le dossier de l'étape 2 (celui qui contient `manifest.json`).
+6. Épinglez l'icône Cpasbien+ via l'icône puzzle 🧩 de la barre d'outils pour accéder aux réglages.
 
-**Chrome / Edge / Brave / Opera**
-1. Dézippez `cpasbien-plus-chrome-x.y.z.zip` dans un dossier.
-2. Ouvrez `chrome://extensions`, activez le **Mode développeur** (en haut à droite).
-3. **Charger l'extension non empaquetée** → choisissez le dossier.
+**Mettre à jour**
 
-**Firefox**
-1. Ouvrez `about:debugging#/runtime/this-firefox`.
-2. **Charger un module complémentaire temporaire…** → choisissez `cpasbien-plus-firefox-x.y.z.zip` (ou le `manifest.json` du dossier `extension/`).
-3. Dans `about:addons` → Cpasbien+ → **Permissions**, autorisez l'accès à tous les sites si ce n'est pas déjà fait.
+1. Téléchargez le zip de la [dernière release](https://github.com/Lenny4/cpasbien-plus/releases/latest).
+2. Extrayez-le **dans le même dossier** en remplaçant les fichiers existants.
+3. Dans `chrome://extensions`, cliquez sur ↻ sur la carte Cpasbien+, puis rechargez la page du site.
+
+Vos réglages sont conservés tant que le dossier ne change pas d'emplacement.
+
+### Firefox (tous systèmes)
+
+1. Téléchargez `cpasbien-plus-firefox-x.y.z.zip` depuis la [dernière release](https://github.com/Lenny4/cpasbien-plus/releases/latest).
+2. Ouvrez `about:debugging#/runtime/this-firefox`.
+3. **Charger un module complémentaire temporaire…** → choisissez le zip.
+4. Dans `about:addons` → Cpasbien+ → **Permissions**, autorisez l'accès à tous les sites si ce n'est pas déjà fait.
 
 > Un module chargé ainsi disparaît au redémarrage de Firefox. Pour une installation permanente, il faut une version signée par Mozilla (via [addons.mozilla.org](https://addons.mozilla.org/developers/), même en distribution non listée), ou Firefox Developer Edition / Nightly avec `xpinstall.signatures.required` à `false`.
 
