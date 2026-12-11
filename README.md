@@ -42,7 +42,7 @@ L'extension ne dépend **pas** de l'adresse : elle reconnaît le site à la stru
 C'est pour ça qu'elle demande l'accès à « tous les sites ». Elle n'a pas de serveur et pas d'analytics. Elle fait des requêtes :
 - vers le site Cpasbien lui-même (fiches et recherche) et les images d'affiche qu'il référence ;
 - vers `youtube.com`, uniquement à l'ouverture d'une fiche de film et si l'option bande-annonce est active : la recherche envoyée contient le titre du film, son année et « bande annonce », sans vos cookies YouTube ;
-- vers `query.wikidata.org`, uniquement quand vous lancez une recherche dans le panneau « Découvrir » : les critères compris (prix, pays, années, titre du film cité…), sans cookies. La requête part de la page du site (Wikidata refuse celles qui viennent directement de l'extension), Wikidata voit donc le nom de domaine du site. Votre phrase elle-même n'est envoyée nulle part : elle est analysée par mots-clés ou par l'IA locale de Chrome, sur votre ordinateur.
+- vers `www.wikidata.org` (son API publique), uniquement quand vous lancez une recherche dans le panneau « Découvrir » : les critères compris (prix, pays, années, titre du film cité…), sans cookies. La requête part de la page du site, Wikidata voit donc son nom de domaine. Votre phrase elle-même n'est envoyée nulle part : elle est analysée par mots-clés ou par l'IA locale de Chrome, sur votre ordinateur.
 
 ## Installation
 

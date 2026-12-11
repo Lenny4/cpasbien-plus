@@ -1149,7 +1149,6 @@
   // The sentence is understood by keywords, or by Chrome's built-in model (Gemini Nano)
   // when available; the films come from Wikidata, then the site search finds their torrents.
   const D = globalThis.CPBX_Discover;
-  const DISCOVER_TTL = 3 * 24 * 3600 * 1000;
   const DISCOVER_PAGE = 18;
   const DISCOVER_KEY = "cpbx:discover:" + location.pathname + location.search;
   let disco = null;
@@ -1162,30 +1161,30 @@
   }
 
   /**
-   * Wikidata query. Sent from the page: Wikidata answers 403 to the same request
-   * coming from the extension's service worker. Wikidata allows any origin (CORS),
-   * no cookies and no referrer are sent. The background script is a fallback.
+   * One request to the Wikidata API (www.wikidata.org/w/api.php, free, no key).
+   * Sent from the page, without cookies or referrer: CORS is allowed with origin=*.
+   * Not the SPARQL endpoint: Wikimedia blocks it behind shared proxies (VPN,
+   * Chrome's IP protection…). Api-User-Agent identifies the extension, as
+   * Wikimedia asks of every tool.
    */
-  async function sparqlQuery(query, attempt = 0) {
-    let res;
-    try {
-      res = await fetch("https://query.wikidata.org/sparql", {
-        method: "POST",
-        credentials: "omit",
-        referrerPolicy: "no-referrer",
-        headers: { Accept: "application/sparql-results+json", "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ query }),
-      });
-    } catch (e) {
-      return (await bgCall({ type: "cpbx:sparql", query })).bindings;
+  async function wikidataCall(params, attempt = 0) {
+    const url = "https://www.wikidata.org/w/api.php?" + new URLSearchParams({ ...params, format: "json", origin: "*", maxlag: "5" });
+    const res = await fetch(url, {
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      headers: { "Api-User-Agent": "CpasbienPlus/" + ((ext.runtime.getManifest && ext.runtime.getManifest().version) || "1") + " (https://github.com/Lenny4/cpasbien-plus)" },
+    });
+    if ((res.status === 429 || res.status >= 500) && attempt < 2) {
+      await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+      return wikidataCall(params, attempt + 1);
     }
-    if ((res.status === 429 || res.status >= 500) && attempt < 1) {
-      await new Promise((r) => setTimeout(r, 3000));
-      return sparqlQuery(query, attempt + 1);
-    }
-    if (res.status === 403) return (await bgCall({ type: "cpbx:sparql", query })).bindings;
     if (!res.ok) throw new Error(res.status === 429 ? "Wikidata est surchargé, réessayez dans une minute." : "Wikidata a répondu " + res.status);
-    return (await res.json()).results.bindings;
+    const json = await res.json();
+    if (json.error && json.error.code === "maxlag" && attempt < 2) {
+      await new Promise((r) => setTimeout(r, 3000));
+      return wikidataCall(params, attempt + 1);
+    }
+    return json;
   }
 
   async function understand(text) {
@@ -1201,15 +1200,6 @@
       console.info("[Cpasbien+] IA locale indisponible, analyse par mots-clés", e);
     }
     return { intent: kw, by: "kw" };
-  }
-
-  async function wikidataFilms(intent) {
-    const key = "w:" + JSON.stringify(intent);
-    const cached = (await store.get(key))[key];
-    if (cached && Date.now() - cached.t < DISCOVER_TTL) return cached.res;
-    const res = await D.discover(intent, sparqlQuery, { max: 90 });
-    if (!res.error) store.set({ [key]: { res, t: Date.now() } }).catch(() => {});
-    return res;
   }
 
   /** Torrents of the site for a Wikidata film (films only, same title, year ±1). */
@@ -1287,8 +1277,8 @@
       filters: { q: "", res: new Set(), lang: new Set(), sort: "site" },
       stats: null,
       run: 0,
-      films: [],
-      next: 0,
+      session: null,
+      checked: 0,
       found: 0,
       missingCount: 0,
     };
@@ -1314,9 +1304,8 @@
     };
 
     const showMore = () => {
-      const left = disco.films.length - disco.next;
-      more.hidden = left <= 0;
-      more.textContent = `Chercher ${Math.min(left, DISCOVER_PAGE)} films de plus sur le site (${left} restants)`;
+      more.hidden = !disco.session || disco.session.done;
+      more.textContent = `Chercher ${DISCOVER_PAGE} films de plus`;
     };
 
     const addMissing = (film) => {
@@ -1355,9 +1344,19 @@
 
     async function searchPage() {
       const run = disco.run;
-      const page = disco.films.slice(disco.next, disco.next + DISCOVER_PAGE);
-      disco.next += page.length;
       more.hidden = true;
+      setStatus("Recherche des films sur Wikidata…", "busy");
+      let page;
+      try {
+        page = await disco.session.next(DISCOVER_PAGE);
+      } catch (e) {
+        if (run === disco.run) setStatus("Wikidata ne répond pas : " + e.message, "warn");
+        showMore();
+        return;
+      }
+      if (run !== disco.run) return;
+      disco.checked += page.length;
+      if (!page.length && !disco.found) return setStatus("Aucun film ne correspond sur Wikidata.", "warn");
       setStatus(`Recherche de ${page.length} films sur le site…`, "busy");
       // Searched in parallel (through the site's request queue), shown in Wikidata's order.
       const jobs = page.map((film) => findOnSite(film).catch(() => []));
@@ -1369,11 +1368,10 @@
           addFilm(page[k], items);
         } else addMissing(page[k]);
       }
-      const total = disco.films.length;
       setStatus(
         disco.found
-          ? `${disco.found} film${disco.found > 1 ? "s" : ""} disponible${disco.found > 1 ? "s" : ""} sur le site (${disco.next} sur ${total} vérifiés).`
-          : `Aucun des ${disco.next} premiers films n'est sur le site.`,
+          ? `${disco.found} film${disco.found > 1 ? "s" : ""} disponible${disco.found > 1 ? "s" : ""} sur le site (${disco.checked} vérifiés).`
+          : `Aucun des ${disco.checked} premiers films n'est sur le site.`,
         disco.found ? null : "warn"
       );
       showMore();
@@ -1386,7 +1384,7 @@
       open(true);
       writeSession(DISCOVER_KEY, text);
       const run = ++disco.run;
-      Object.assign(disco, { films: [], next: 0, found: 0, missingCount: 0 });
+      Object.assign(disco, { session: null, checked: 0, found: 0, missingCount: 0 });
       disco.cards.clear();
       grid.replaceChildren();
       missingList.replaceChildren();
@@ -1404,18 +1402,17 @@
       );
       if (!D.hasCriteria(intent)) return setStatus("Je n'ai pas compris la demande. Essayez un prix, « histoire vraie », un pays, une décennie ou « comme <titre de film> ».", "warn");
       setStatus("Recherche des films sur Wikidata…", "busy");
-      let res;
+      let session;
       try {
-        res = await wikidataFilms(intent);
+        session = await D.discover(intent, wikidataCall);
       } catch (e) {
         if (run === disco.run) setStatus("Wikidata ne répond pas : " + e.message, "warn");
         return;
       }
       if (run !== disco.run) return;
-      if (res.error) return setStatus(res.error, "warn");
-      if (!res.films.length) return setStatus("Aucun film ne correspond sur Wikidata.", "warn");
-      if (res.seedFilm) intentRow.append(h("span", { class: "cpbx-muted" }, ` (${res.seedFilm.title}${res.seedFilm.year ? ", " + res.seedFilm.year : ""})`));
-      disco.films = res.films;
+      if (session.error) return setStatus(session.error, "warn");
+      if (session.seedFilm) intentRow.append(h("span", { class: "cpbx-muted" }, ` (${session.seedFilm.title}${session.seedFilm.year ? ", " + session.seedFilm.year : ""})`));
+      disco.session = session;
       await searchPage();
     }
 

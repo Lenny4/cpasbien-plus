@@ -5,10 +5,9 @@
  *   youtube.com (cross-origin), the extension can thanks to its host
  *   permission. No API key: the public results page contains the video ids.
  *   Only the search query (title + year) is sent, without cookies.
- * - "Découvrir": runs the SPARQL queries on Wikidata (free, no key; sent from
- *   here so that the site's address is not sent along) and asks Chrome's
- *   built-in model (Gemini Nano, runs on the computer) to understand the
- *   user's sentence, when it is available.
+ * - "Découvrir": asks Chrome's built-in model (Gemini Nano, runs on the
+ *   computer) to understand the user's sentence, when it is available.
+ *   (Wikidata itself is queried from the content script.)
  */
 "use strict";
 const ext = globalThis.browser || globalThis.chrome;
@@ -40,38 +39,6 @@ async function findTrailer(query) {
     return { videoId: m[1], title };
   }
   return { videoId: null, title: "" };
-}
-
-/* ---------------- Wikidata ---------------- */
-async function sparql(query, attempt = 0) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 60000);
-  try {
-    const res = await fetch("https://query.wikidata.org/sparql", {
-      method: "POST",
-      credentials: "omit",
-      headers: { Accept: "application/sparql-results+json", "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ query }),
-      signal: ctrl.signal,
-    });
-    if ((res.status === 429 || res.status >= 500) && attempt < 1) {
-      // Busy or rate limited: one more try a bit later.
-      const wait = Math.min(10, parseInt(res.headers.get("Retry-After") || "3", 10) || 3) * 1000;
-      await new Promise((r) => setTimeout(r, wait));
-      return sparql(query, attempt + 1);
-    }
-    if (!res.ok) {
-      const detail = (await res.text().catch(() => "")).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
-      throw new Error(res.status === 429 ? "Wikidata est surchargé, réessayez dans une minute." : "Wikidata a répondu " + res.status + (detail ? " (" + detail + ")" : ""));
-    }
-    const json = await res.json();
-    return json.results.bindings;
-  } catch (e) {
-    if (e && e.name === "AbortError") throw new Error("Wikidata met trop de temps à répondre.");
-    throw e;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /* ---------------- Built-in AI (Chrome 138+, Gemini Nano) ---------------- */
@@ -112,7 +79,6 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.type !== "string") return false;
   let job = null;
   if (msg.type === "cpbx:trailer" && typeof msg.query === "string") job = findTrailer(msg.query.slice(0, 200));
-  else if (msg.type === "cpbx:sparql" && typeof msg.query === "string" && msg.query.length < 20000) job = sparql(msg.query).then((bindings) => ({ bindings }));
   else if (msg.type === "cpbx:ai-status") job = aiStatus().then((status) => ({ status }));
   else if (msg.type === "cpbx:ai" && typeof msg.text === "string") job = aiParse(msg.text);
   if (!job) return false;

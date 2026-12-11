@@ -23,7 +23,7 @@
   ],
   "host_permissions": [
     "https://www.youtube.com/*",
-    "https://query.wikidata.org/*"
+    "https://www.wikidata.org/*"
   ],
   "background": {
     "service_worker": "src/background.js",

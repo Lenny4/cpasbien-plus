@@ -5,7 +5,7 @@
  * 1. Une phrase ("film coréen primé comme Parasite", "histoire vraie oscarisée
  *    années 2000"…) devient une intention structurée : par mots-clés, ou par
  *    l'IA locale de Chrome (Gemini Nano) quand elle est disponible.
- * 2. L'intention devient des requêtes SPARQL pour Wikidata (gratuit, sans clé).
+ * 2. L'intention devient des recherches dans l'API de Wikidata (gratuite, sans clé).
  * 3. Les films trouvés sont classés, puis rapprochés des torrents du site.
  */
 (function (root) {
@@ -345,191 +345,139 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* SPARQL                                                               */
+  /* Wikidata, through its regular API (www.wikidata.org/w/api.php)       */
   /* ------------------------------------------------------------------ */
-  const FILM_TYPES = "wd:Q11424 wd:Q202866 wd:Q93204 wd:Q24869";
+  // Not the SPARQL endpoint: Wikimedia blocks SPARQL coming through shared
+  // proxies (VPN, Chrome's IP protection…), the regular API is not.
+  // The search engine filters on statements: "haswbstatement:P166=Q179808"
+  // (won the Palme d'or), "|" for OR, spaces for AND; sorted by notability.
+  const FILM_TYPE_FILTER = "haswbstatement:P31=Q11424|P31=Q202866|P31=Q93204|P31=Q24869";
   const qid = (s) => String(s).replace(/^.*\//, "");
-  const vals = (ids) => ids.map((x) => "wd:" + x).join(" ");
-  const sparqlString = (s) => JSON.stringify(String(s).slice(0, 120));
-
-  function yearFilter(i, v = "?f") {
-    if (!i.yearFrom && !i.yearTo) return "";
-    const c = [];
-    if (i.yearFrom) c.push(`?yr >= ${i.yearFrom | 0}`);
-    if (i.yearTo) c.push(`?yr <= ${i.yearTo | 0}`);
-    return `${v} wdt:P577 ?date. BIND(YEAR(?date) AS ?yr) FILTER(${c.join(" && ")})`;
-  }
+  const has = (prop, ids) => "haswbstatement:" + ids.map((x) => `${prop}=${x}`).join("|");
 
   function awardIds(i) {
     return [...new Set(i.awards.flatMap((a) => (AWARDS[a] ? AWARDS[a].ids : [])))];
   }
 
-  /**
-   * Films matching a list-like intent (prizes, true story, auteur, country, genre, years, director id).
-   * Returns ?f and ?sl (number of Wikipedia articles = popularity).
-   */
-  function listQuery(i, { directorIds = [], limit = 200 } = {}) {
+  /** Search expression for a list-like intent (prizes, true story, auteur, country, genre, director). */
+  function listSearch(i, directorIds = [], { now = new Date().getFullYear(), yearWords = true } = {}) {
     const parts = [];
     const ids = awardIds(i);
-    if (ids.length) {
-      const won = `{ ?f wdt:P166 ?aw. VALUES ?aw { ${vals(ids)} } }`;
-      parts.push(i.nominated ? `{ ${won} UNION { ?f wdt:P1411 ?nm. VALUES ?nm { ${vals(ids)} } } }` : won);
+    if (ids.length) parts.push(i.nominated ? "haswbstatement:" + ids.flatMap((x) => [`P166=${x}`, `P1411=${x}`]).join("|") : has("P166", ids));
+    if (directorIds.length) parts.push(has("P57", directorIds));
+    if (i.trueStory) parts.push(has("P136", TRUE_STORY_GENRES));
+    if (i.auteur) parts.push("haswbstatement:" + [...FESTIVAL_IDS.flatMap((x) => [`P1411=${x}`, `P166=${x}`]), "P136=Q1135802"].join("|"));
+    if (i.countries.length) parts.push(has("P495", i.countries.map((c) => COUNTRIES[c].id)));
+    if (i.genres.length) parts.push(has("P136", i.genres.flatMap((g) => GENRES[g].ids)));
+    parts.push(FILM_TYPE_FILTER);
+    // Dates can't be searched, but descriptions say "film de 1997", "2021 film"…:
+    // the years as words narrow the search (the exact year is checked afterwards).
+    const from = i.yearFrom || null;
+    const to = i.yearTo || (from ? now + 1 : null);
+    if (yearWords && from && to && to - from <= 15) {
+      const years = [];
+      for (let y = from; y <= to; y++) years.push(y);
+      parts.push("(" + years.join(" OR ") + ")");
     }
-    if (directorIds.length) parts.push(`?f wdt:P57 ?dir. VALUES ?dir { ${vals(directorIds)} }`);
-    if (i.trueStory) {
-      parts.push(
-        `{ { ?f wdt:P136 ?tg. VALUES ?tg { ${vals(TRUE_STORY_GENRES)} } } }`
-      );
-    }
-    if (i.auteur) {
-      parts.push(`{ { ?f wdt:P1411 ?fest. VALUES ?fest { ${vals(FESTIVAL_IDS)} } } UNION { ?f wdt:P166 ?fest2. VALUES ?fest2 { ${vals(FESTIVAL_IDS)} } } UNION { ?f wdt:P136 wd:Q1135802. } }`);
-    }
-    if (i.countries.length) parts.push(`?f wdt:P495 ?ctry. VALUES ?ctry { ${vals(i.countries.map((c) => COUNTRIES[c].id))} }`);
-    if (i.genres.length) parts.push(`?f wdt:P136 ?gen. VALUES ?gen { ${vals(i.genres.flatMap((g) => GENRES[g].ids))} }`);
-    const yf = yearFilter(i);
-    if (yf) parts.push(yf);
-    return `SELECT ?f (MAX(?sl0) AS ?sl) WHERE {
-  ${parts.join("\n  ")}
-  ?f wdt:P31 ?type. VALUES ?type { ${FILM_TYPES} }
-  ?f wikibase:sitelinks ?sl0.
-} GROUP BY ?f ORDER BY DESC(?sl) LIMIT ${limit | 0}`;
+    return parts.join(" ");
   }
 
-  /** Finds a film (or a director) by its name, in any language (Wikidata full-text search). */
-  function lookupQuery(name, kind) {
-    const filter = kind === "person" ? "haswbstatement:P106=Q2526255|P106=Q3455803" : "haswbstatement:P31=Q11424|P31=Q202866|P31=Q93204|P31=Q24869";
-    const term = String(name).replace(/[’‘`´]/g, "'").replace(/["\\«»“”]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
-    return `SELECT ?item ?sl (SAMPLE(?fr0) AS ?fr) (SAMPLE(?en0) AS ?en) WHERE {
-  SERVICE wikibase:mwapi {
-    bd:serviceParam wikibase:endpoint "www.wikidata.org"; wikibase:api "Search";
-      mwapi:srsearch ${sparqlString(term + " " + filter)}; mwapi:srlimit "15".
-    ?item wikibase:apiOutputItem mwapi:title.
-  }
-  ?item wikibase:sitelinks ?sl.
-  OPTIONAL { ?item rdfs:label ?fr0. FILTER(LANG(?fr0) = "fr") }
-  OPTIONAL { ?item rdfs:label ?en0. FILTER(LANG(?en0) = "en") }
-} GROUP BY ?item ?sl ORDER BY DESC(?sl)`;
-  }
-
-  /** Best hit of lookupQuery: an exact title first, then the most famous. */
-  function pickLookup(name, bindings) {
-    const want = fold(name).replace(/[^\p{L}\p{N} ]/gu, "");
-    const norm = (s) => fold(s).replace(/[^\p{L}\p{N} ]/gu, "");
-    const exact = bindings.find((b) => [val(b, "fr"), val(b, "en")].some((l) => l && norm(l) === want));
-    const hit = exact || bindings[0];
-    return hit ? qid(val(hit, "item")) : null;
-  }
-
-  /** Genres, countries, directors, prizes and year of one film: the "seed" of a "comme X" search. */
-  function seedQuery(id) {
-    return `SELECT ?p ?v WHERE {
-  VALUES ?p { "genre" "country" "director" "award" "year" }
-  { BIND("genre" AS ?p) wd:${id} wdt:P136 ?v. }
-  UNION { BIND("country" AS ?p) wd:${id} wdt:P495 ?v. }
-  UNION { BIND("director" AS ?p) wd:${id} wdt:P57 ?v. }
-  UNION { BIND("award" AS ?p) wd:${id} wdt:P166 ?v. VALUES ?v { ${vals(ALL_AWARD_IDS)} } }
-  UNION { BIND("year" AS ?p) wd:${id} wdt:P577 ?d. BIND(YEAR(?d) AS ?v) }
-}`;
-  }
-
-  /**
-   * Candidates close to a seed film, one small query per kind of closeness
-   * (a single big UNION times out on Wikidata for common genres like "drama").
-   */
-  function similarQueries(seed, i, limit = 120) {
+  /** Search expressions for films close to a seed film (same director; same genre and country; prize-winning in the same genre). */
+  function similarSearches(seed, i) {
     const specific = seed.genres.filter((g) => !GENERIC_GENRES.has(g) && !TRUE_STORY_GENRES.includes(g));
     const genres = specific.length ? specific : seed.genres;
     const countries = i.countries.length ? i.countries.map((c) => COUNTRIES[c].id) : seed.countries;
-    const yi = i.yearFrom || i.yearTo ? i : seed.year ? { yearFrom: seed.year - 20, yearTo: seed.year + 12 } : {};
-    const minLinks = specific.length ? 8 : 20;
-    const wrap = (body, links) => `SELECT DISTINCT ?f ?sl WHERE {
-  ${body}
-  FILTER(?f != wd:${seed.id})
-  ?f wdt:P31 ?type. VALUES ?type { ${FILM_TYPES} }
-  ?f wikibase:sitelinks ?sl. FILTER(?sl >= ${links})
-  ${yearFilter(yi)}
-} ORDER BY DESC(?sl) LIMIT ${limit | 0}`;
     const out = [];
-    if (seed.directors.length) out.push(`SELECT DISTINCT ?f ?sl WHERE { ?f wdt:P57 ?d. VALUES ?d { ${vals(seed.directors)} } FILTER(?f != wd:${seed.id}) ?f wikibase:sitelinks ?sl. } ORDER BY DESC(?sl) LIMIT 40`);
-    if (genres.length && countries.length) out.push(wrap(`?f wdt:P495 ?c. VALUES ?c { ${vals(countries)} } ?f wdt:P136 ?g. VALUES ?g { ${vals(genres)} }`, minLinks));
-    if (genres.length) out.push(wrap(`?f wdt:P166 ?a. VALUES ?a { ${vals(ALL_AWARD_IDS)} } ?f wdt:P136 ?g. VALUES ?g { ${vals(genres)} }`, 8));
+    if (seed.directors.length) out.push(has("P57", seed.directors) + " " + FILM_TYPE_FILTER);
+    if (genres.length && countries.length) out.push(`${has("P136", genres)} ${has("P495", countries)} ${FILM_TYPE_FILTER}`);
+    if (genres.length) out.push(`${has("P136", genres)} ${has("P166", ALL_AWARD_IDS)} ${FILM_TYPE_FILTER}`);
     return out;
   }
 
-  /** Everything we show about a list of films (one row per film). */
-  function detailsQuery(ids) {
-    return `SELECT ?f
-  (SAMPLE(?fr0) AS ?fr) (SAMPLE(?en0) AS ?en) (SAMPLE(?orig0) AS ?orig) (MIN(?yr0) AS ?year) (SAMPLE(?sl0) AS ?sl) (SAMPLE(?wp0) AS ?wp)
-  (GROUP_CONCAT(DISTINCT STR(?g); separator=" ") AS ?genres)
-  (GROUP_CONCAT(DISTINCT STR(?c); separator=" ") AS ?countries)
-  (GROUP_CONCAT(DISTINCT STR(?d); separator=" ") AS ?directors)
-  (GROUP_CONCAT(DISTINCT ?dl; separator="|") AS ?directorNames)
-  (GROUP_CONCAT(DISTINCT CONCAT(STR(?a), "@", STR(COALESCE(?ay, ""))); separator=" ") AS ?awards)
-  (GROUP_CONCAT(DISTINCT STR(?n); separator=" ") AS ?nominations)
-WHERE {
-  VALUES ?f { ${vals(ids)} }
-  OPTIONAL { ?f rdfs:label ?fr0. FILTER(LANG(?fr0) = "fr") }
-  OPTIONAL { ?f rdfs:label ?en0. FILTER(LANG(?en0) = "en") }
-  OPTIONAL { ?f wdt:P1476 ?orig0. }
-  OPTIONAL { ?f wdt:P577 ?date. BIND(YEAR(?date) AS ?yr0) }
-  OPTIONAL { ?f wikibase:sitelinks ?sl0. }
-  OPTIONAL { ?wp0 schema:about ?f; schema:isPartOf <https://fr.wikipedia.org/>. }
-  OPTIONAL { ?f wdt:P136 ?g. }
-  OPTIONAL { ?f wdt:P495 ?c. }
-  OPTIONAL { ?f wdt:P57 ?d. OPTIONAL { ?d rdfs:label ?dl. FILTER(LANG(?dl) = "fr") } }
-  OPTIONAL { ?f p:P166 ?as. ?as ps:P166 ?a. VALUES ?a { ${vals(ALL_AWARD_IDS)} } OPTIONAL { ?as pq:P585 ?ad. BIND(YEAR(?ad) AS ?ay) } }
-  OPTIONAL { ?f wdt:P1411 ?n. VALUES ?n { ${vals(ALL_AWARD_IDS)} } }
-} GROUP BY ?f`;
+  /**
+   * Small client of the Wikidata API.
+   * @param {(params:object)=>Promise<object>} call performs one API request (GET, JSON)
+   */
+  function wikidata(call) {
+    return {
+      /** Item ids matching a search expression, most notable first. */
+      async search(expr, limit = 100, sort = "incoming_links_desc") {
+        const r = await call({ action: "query", list: "search", srsearch: expr, srlimit: String(limit), srsort: sort, srprop: "", srnamespace: "0" });
+        if (r.error) throw new Error(r.error.info || r.error.code);
+        return (r.query && r.query.search ? r.query.search : []).map((x) => x.title);
+      },
+      /** Entities by id (50 per request). */
+      async entities(ids, props = "labels|claims|sitelinks") {
+        const out = {};
+        for (let k = 0; k < ids.length; k += 50) {
+          const r = await call({ action: "wbgetentities", ids: ids.slice(k, k + 50).join("|"), props, languages: "fr|en", languagefallback: "1" });
+          if (r.error) throw new Error(r.error.info || r.error.code);
+          Object.assign(out, r.entities || {});
+        }
+        return out;
+      },
+    };
   }
 
   /* ------------------------------------------------------------------ */
   /* Results                                                              */
   /* ------------------------------------------------------------------ */
-  const val = (b, k) => (b[k] ? b[k].value : "");
   // Titles a French site can use: Latin script only (not 기생충 or یک تصادف ساده).
   const LATIN = /^[\p{Script=Latin}\p{N}\p{P}\p{S}\s]+$/u;
-  const words = (s) => (s ? s.split(/\s+/).filter(Boolean).map(qid) : []);
 
-  function parseSeed(id, bindings) {
-    const seed = { id, genres: [], countries: [], directors: [], awards: [], year: null };
-    for (const b of bindings) {
-      const p = val(b, "p");
-      const v = val(b, "v");
-      if (p === "year") seed.year = seed.year ? Math.min(seed.year, +v) : +v;
-      else if (p === "genre") seed.genres.push(qid(v));
-      else if (p === "country") seed.countries.push(qid(v));
-      else if (p === "director") seed.directors.push(qid(v));
-      else if (p === "award") seed.awards.push(qid(v));
-    }
-    return seed;
+  const label = (e, lang) => (e && e.labels && e.labels[lang] ? e.labels[lang].value : "");
+  const claimsOf = (e, p) => ((e && e.claims && e.claims[p]) || []).filter((c) => c.rank !== "deprecated" && c.mainsnak && c.mainsnak.datavalue);
+  const idsOf = (e, p) => [...new Set(claimsOf(e, p).map((c) => c.mainsnak.datavalue.value.id).filter(Boolean))];
+  const yearOfTime = (t) => {
+    const m = /^([+-]\d+)-/.exec((t && t.time) || "");
+    return m ? parseInt(m[1], 10) : null;
+  };
+
+  /** A Wikidata entity as a film. */
+  function filmFromEntity(e) {
+    const fr = label(e, "fr");
+    const en = label(e, "en");
+    const origClaim = claimsOf(e, "P1476")[0];
+    const orig = origClaim ? origClaim.mainsnak.datavalue.value.text : "";
+    const years = claimsOf(e, "P577").map((c) => yearOfTime(c.mainsnak.datavalue.value)).filter((y) => y);
+    const frwiki = e.sitelinks && e.sitelinks.frwiki ? e.sitelinks.frwiki.title : null;
+    const awards = claimsOf(e, "P166")
+      .filter((c) => ALL_AWARD_IDS.includes(c.mainsnak.datavalue.value.id))
+      .map((c) => {
+        const q = c.qualifiers && c.qualifiers.P585 && c.qualifiers.P585[0] && c.qualifiers.P585[0].datavalue;
+        return { id: c.mainsnak.datavalue.value.id, year: q ? yearOfTime(q.value) : null };
+      });
+    return {
+      id: e.id,
+      title: fr || en || orig || e.id,
+      titles: [...new Set([fr, en, orig].filter(Boolean))],
+      original: [orig, en].find((t) => t && t !== (fr || en) && LATIN.test(t)) || null,
+      year: years.length ? Math.min(...years) : null,
+      popularity: e.sitelinks ? Object.keys(e.sitelinks).length : 0,
+      wikipedia: frwiki ? "https://fr.wikipedia.org/wiki/" + encodeURIComponent(frwiki.replace(/ /g, "_")) : null,
+      genres: idsOf(e, "P136"),
+      countries: idsOf(e, "P495"),
+      directors: idsOf(e, "P57"),
+      directorNames: [],
+      awards,
+      nominations: idsOf(e, "P1411").filter((x) => ALL_AWARD_IDS.includes(x)),
+    };
   }
 
-  function parseFilms(bindings) {
-    return bindings.map((b) => {
-      const awards = words(val(b, "awards")).map((s) => {
-        const [id, y] = s.split("@");
-        return { id, year: y ? +y : null };
-      });
-      const fr = val(b, "fr");
-      const en = val(b, "en");
-      const orig = val(b, "orig");
-      const id = qid(val(b, "f"));
-      return {
-        id,
-        title: fr || en || orig || id,
-        titles: [...new Set([fr, en, orig].filter(Boolean))],
-        original: [orig, en].find((t) => t && t !== (fr || en) && LATIN.test(t)) || null,
-        year: val(b, "year") ? +val(b, "year") : null,
-        popularity: +val(b, "sl") || 0,
-        wikipedia: val(b, "wp") || null,
-        genres: words(val(b, "genres")),
-        countries: words(val(b, "countries")),
-        directors: words(val(b, "directors")),
-        directorNames: val(b, "directorNames").split("|").filter(Boolean),
-        awards,
-        nominations: words(val(b, "nominations")),
-      };
-    });
+  /** The film or person a name refers to: an exact label first, then the most notable. */
+  async function lookup(wd, name, kind) {
+    const filter = kind === "person" ? "haswbstatement:P106=Q2526255|P106=Q3455803" : FILM_TYPE_FILTER;
+    const term = String(name).replace(/[’‘`´]/g, "'").replace(/["\\«»“”]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
+    const ids = await wd.search(term + " " + filter, 10, "relevance");
+    if (!ids.length) return null;
+    const ents = await wd.entities(ids, "labels|sitelinks");
+    const norm = (s) => fold(s).replace(/[^\p{L}\p{N} ]/gu, "");
+    const want = norm(name);
+    const list = ids.map((id) => ents[id]).filter((e) => e && !e.missing);
+    const exact = list.filter((e) => [label(e, "fr"), label(e, "en")].some((l) => l && norm(l) === want));
+    const pool = exact.length ? exact : list;
+    pool.sort((a, b) => Object.keys(b.sitelinks || {}).length - Object.keys(a.sitelinks || {}).length);
+    return pool[0] || null;
   }
 
   /** Why this film is in the list (one short line on its card). */
@@ -619,51 +567,98 @@ WHERE {
   /* Orchestration                                                        */
   /* ------------------------------------------------------------------ */
   /**
-   * Runs an intent against Wikidata.
+   * Runs an intent against Wikidata. Film records are big (cast, identifiers…):
+   * they are loaded page by page, as the user asks for more.
    * @param {object} i intent
-   * @param {(query:string)=>Promise<object[]>} sparql returns the result bindings
-   * @returns {Promise<{films:object[], seed:object|null, seedFilm:object|null, error?:string}>}
+   * @param {(params:object)=>Promise<object>} call one request to the Wikidata API
+   * @returns {Promise<{error?:string, seedFilm:object|null, total:number, done:boolean, next:(n:number)=>Promise<object[]>}>}
    */
-  async function discover(i, sparql, { max = 120 } = {}) {
+  async function discover(i, call) {
+    const wd = wikidata(call);
+    const fail = (error, seedFilm = null) => ({ error, seedFilm, total: 0, done: true, next: async () => [] });
     let seed = null;
     let seedFilm = null;
     let ids = [];
     if (i.similarTo) {
-      const id = pickLookup(i.similarTo, await sparql(lookupQuery(i.similarTo, "film")));
-      if (!id) return { films: [], seed: null, seedFilm: null, error: `Film « ${i.similarTo} » introuvable sur Wikidata.` };
-      seed = parseSeed(id, await sparql(seedQuery(id)));
-      [seedFilm] = parseFilms(await sparql(detailsQuery([id])));
-      for (const q of similarQueries(seed, i)) {
+      const e = await lookup(wd, i.similarTo, "film");
+      if (!e) return fail(`Film « ${i.similarTo} » introuvable sur Wikidata.`);
+      seedFilm = filmFromEntity((await wd.entities([e.id]))[e.id]);
+      seed = { ...seedFilm, awards: seedFilm.awards.map((a) => a.id) };
+      for (const expr of similarSearches(seed, i)) {
         try {
-          ids.push(...(await sparql(q)).map((b) => qid(val(b, "f"))));
-        } catch (e) {
-          // One kind of closeness timed out: the others still give results.
+          ids.push(...(await wd.search(expr, 30)));
+        } catch (err) {
+          /* the other kinds of closeness still give results */
         }
       }
-      if (!ids.length) return { films: [], seed, seedFilm, error: `Pas de film proche de « ${seedFilm ? seedFilm.title : i.similarTo} » trouvé.` };
+      ids = [...new Set(ids)].filter((x) => x !== seed.id).slice(0, 80);
+      if (!ids.length) return fail(`Pas de film proche de « ${seedFilm.title} » trouvé.`, seedFilm);
     } else {
       let directorIds = [];
       if (i.director) {
-        const id = pickLookup(i.director, await sparql(lookupQuery(i.director, "person")));
-        if (!id) return { films: [], seed: null, seedFilm: null, error: `Réalisateur « ${i.director} » introuvable sur Wikidata.` };
-        directorIds = [id];
+        const e = await lookup(wd, i.director, "person");
+        if (!e) return fail(`Réalisateur « ${i.director} » introuvable sur Wikidata.`);
+        directorIds = [e.id];
       }
-      if (!directorIds.length && !hasCriteria(i)) return { films: [], seed: null, seedFilm: null, error: "Je n'ai pas compris la demande." };
-      ids = (await sparql(listQuery(i, { directorIds, limit: max * 2 }))).map((b) => qid(val(b, "f")));
+      if (!directorIds.length && !hasCriteria(i)) return fail("Je n'ai pas compris la demande.");
+      ids = await wd.search(listSearch(i, directorIds), 300);
+      // Not every description has the year in words: few hits → also take the films without it.
+      if (ids.length < 60 && listSearch(i, directorIds) !== listSearch(i, directorIds, { yearWords: false })) {
+        ids = [...new Set([...ids, ...(await wd.search(listSearch(i, directorIds, { yearWords: false }), 300))])];
+      }
+      if (!ids.length) return fail("Aucun film ne correspond sur Wikidata.");
     }
-    ids = [...new Set(ids)].slice(0, seed ? 250 : max * 2);
-    const films = [];
-    for (let k = 0; k < ids.length; k += 100) films.push(...parseFilms(await sparql(detailsQuery(ids.slice(k, k + 100)))));
+
     // A film has several release dates (festival, countries, re-releases): the first one counts.
-    let pool = films.filter((f) => !f.year || ((!i.yearFrom || f.year >= i.yearFrom) && (!i.yearTo || f.year <= i.yearTo)));
-    if (seed && i.countries.length) {
+    let yi = i;
+    if (seed && !i.yearFrom && !i.yearTo && seed.year) yi = { yearFrom: seed.year - 20, yearTo: seed.year + 12 };
+    const wantCountries = seed && i.countries.length ? i.countries.map((c) => COUNTRIES[c].id) : null;
+    const keep = (f) =>
+      (!f.year || ((!yi.yearFrom || f.year >= yi.yearFrom) && (!yi.yearTo || f.year <= yi.yearTo))) &&
       // "comme Parasite, mais français": the country is a requirement.
-      const want = i.countries.map((c) => COUNTRIES[c].id);
-      pool = pool.filter((f) => f.countries.some((c) => want.includes(c)));
+      (!wantCountries || f.countries.some((c) => wantCountries.includes(c)));
+
+    async function load(batch) {
+      const ents = await wd.entities(batch);
+      const films = batch.map((id) => ents[id]).filter((e) => e && !e.missing).map(filmFromEntity).filter(keep);
+      // Directors' names, for the cards that have no prize to show.
+      const dirIds = [...new Set(films.flatMap((f) => f.directors.slice(0, 2)))];
+      try {
+        const names = await wd.entities(dirIds, "labels");
+        for (const f of films) f.directorNames = f.directors.slice(0, 2).map((d) => label(names[d], "fr") || label(names[d], "en")).filter(Boolean);
+      } catch (err) {
+        /* names are optional */
+      }
+      for (const f of films) f.reason = reasonOf(f, i, seed);
+      return films;
     }
-    const ranked = rankFilms(pool, i, seed).slice(0, max);
-    for (const f of ranked) f.reason = reasonOf(f, i, seed);
-    return { films: ranked, seed, seedFilm };
+
+    let pos = 0;
+    let ranked = null; // "comme X": every candidate is loaded once, then ranked by closeness
+    const session = {
+      seedFilm,
+      total: ids.length,
+      done: false,
+      async next(n) {
+        if (seed) {
+          if (!ranked) ranked = rankFilms(await load(ids), i, seed);
+          const out = ranked.slice(pos, pos + n);
+          pos += out.length;
+          session.done = pos >= ranked.length;
+          return out;
+        }
+        // Lists: most notable first, loaded until n films pass the year filter.
+        const out = [];
+        while (out.length < n && pos < ids.length) {
+          const batch = ids.slice(pos, pos + Math.max(10, Math.min(50, n - out.length + 5)));
+          pos += batch.length;
+          out.push(...(await load(batch)));
+        }
+        session.done = pos >= ids.length;
+        return out;
+      },
+    };
+    return session;
   }
 
   /** Ready-made searches (buttons). */
@@ -690,14 +685,9 @@ WHERE {
     hasCriteria,
     aiSystemPrompt,
     describeIntent,
-    listQuery,
-    lookupQuery,
-    pickLookup,
-    seedQuery,
-    similarQueries,
-    detailsQuery,
-    parseSeed,
-    parseFilms,
+    listSearch,
+    similarSearches,
+    filmFromEntity,
     rankFilms,
     reasonOf,
     releaseMatchesFilm,
