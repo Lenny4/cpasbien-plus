@@ -39,6 +39,13 @@
       <label class="row"><span>Chercher les autres versions d'un film (fenêtre de détail)</span><input type="checkbox" name="searchMore"></label>
       <label class="row"><span>Afficher la bande-annonce YouTube</span><input type="checkbox" name="trailers"></label>
       <label class="row"><span>Lancer la bande-annonce automatiquement</span><input type="checkbox" name="trailerAutoplay"></label>
+      <label class="row"><span>Panneau « Découvrir » (films primés, histoires vraies…)</span><input type="checkbox" name="discover"></label>
+      <label class="row"><span>Comprendre la recherche avec l'IA locale de Chrome</span><input type="checkbox" name="aiLocal"></label>
+      <div id="ai-box" class="ai-box" hidden>
+        <p class="muted small" id="ai-info"></p>
+        <button type="button" id="ai-install" hidden>Installer l'IA locale</button>
+        <progress id="ai-progress" max="1" value="0" hidden></progress>
+      </div>
       <label class="row"><span>Masquer les pubs et faux avertissements</span><input type="checkbox" name="hideAds"></label>
       <label class="row"><span>Bloquer les pubs qui s'ouvrent au clic</span><input type="checkbox" name="blockPopups"></label>
       <label class="row"><span>Masquer la colonne « Top »</span><input type="checkbox" name="hideSidebar"></label>

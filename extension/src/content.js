@@ -24,6 +24,8 @@
     searchMore: true,
     trailers: true,
     trailerAutoplay: true,
+    discover: true,
+    aiLocal: true,
     theme: "dark",
     cardSize: "m",
   };
@@ -306,7 +308,7 @@
     try {
       const all = await store.all();
       const now = Date.now();
-      const old = Object.keys(all).filter((k) => /^[dgt]:/.test(k) && (!all[k] || now - (all[k].t || 0) > CACHE_TTL));
+      const old = Object.keys(all).filter((k) => /^[dgtw]:/.test(k) && (!all[k] || now - (all[k].t || 0) > CACHE_TTL));
       if (old.length) await store.remove(old);
     } catch (e) {
       /* ignore */
@@ -465,6 +467,7 @@
     info.replaceChildren(
       h("h3", { class: "cpbx-title" }, group.title),
       h("div", { class: "cpbx-sub" }, subtitleOf(group) || " "),
+      group.why ? h("div", { class: "cpbx-why", title: group.why }, group.why) : null,
       badges
     );
     // data for filtering / sorting
@@ -1017,7 +1020,22 @@
         { class: "cpbx-modal-hero" },
         bg,
         poster,
-        h("div", { class: "cpbx-modal-meta" }, h("h2", null, group.title), altEl, tags, desc)
+        h(
+          "div",
+          { class: "cpbx-modal-meta" },
+          h("h2", null, group.title),
+          altEl,
+          group.why || group.wiki
+            ? h(
+                "div",
+                { class: "cpbx-modal-why" },
+                group.why || "",
+                group.wiki ? [group.why ? " · " : "", h("a", { href: group.wiki, target: "_blank", rel: "noopener noreferrer" }, "Wikipédia ↗")] : null
+              )
+            : null,
+          tags,
+          desc
+        )
       ),
       trailerWrap,
       h("div", { class: "cpbx-variants-wrap" }, h("div", { class: "cpbx-variants-title" }, countEl, searchStatus), table)
@@ -1126,6 +1144,282 @@
     },
     true
   );
+
+  /* ---------------- "Découvrir": films primés, histoires vraies, « comme X » ---------------- */
+  // The sentence is understood by keywords, or by Chrome's built-in model (Gemini Nano)
+  // when available; the films come from Wikidata, then the site search finds their torrents.
+  const D = globalThis.CPBX_Discover;
+  const DISCOVER_TTL = 3 * 24 * 3600 * 1000;
+  const DISCOVER_PAGE = 18;
+  const DISCOVER_KEY = "cpbx:discover:" + location.pathname + location.search;
+  let disco = null;
+
+  async function bgCall(msg) {
+    const r = await ext.runtime.sendMessage(msg);
+    if (!r) throw new Error("pas de réponse de l'extension");
+    if (r.error) throw new Error(r.error);
+    return r;
+  }
+
+  async function understand(text) {
+    const kw = D.parseQuery(text);
+    if (!settings.aiLocal) return { intent: kw, by: "kw" };
+    try {
+      const r = await bgCall({ type: "cpbx:ai", text });
+      if (r.intent) {
+        const merged = D.mergeIntents(r.intent, kw);
+        if (D.hasCriteria(merged)) return { intent: merged, by: "ai" };
+      }
+    } catch (e) {
+      console.info("[Cpasbien+] IA locale indisponible, analyse par mots-clés", e);
+    }
+    return { intent: kw, by: "kw" };
+  }
+
+  async function wikidataFilms(intent) {
+    const key = "w:" + JSON.stringify(intent);
+    const cached = (await store.get(key))[key];
+    if (cached && Date.now() - cached.t < DISCOVER_TTL) return cached.res;
+    const res = await D.discover(intent, async (query) => (await bgCall({ type: "cpbx:sparql", query })).bindings, { max: 90 });
+    if (!res.error) store.set({ [key]: { res, t: Date.now() } }).catch(() => {});
+    return res;
+  }
+
+  /** Torrents of the site for a Wikidata film (films only, same title, year ±1). */
+  async function findOnSite(film) {
+    const items = [];
+    for (const term of D.searchTerms(film)) {
+      let found = [];
+      try {
+        found = await siteSearch(term);
+      } catch (e) {
+        /* next term */
+      }
+      for (const it of found) if (!items.some((x) => x.url === it.url) && D.releaseMatchesFilm(it.parsed, film, P.normalizeTitle)) items.push(it);
+      if (items.length) break;
+    }
+    return items;
+  }
+
+  async function aiStatusText() {
+    if (!settings.aiLocal) return { text: "Analyse par mots-clés", tip: "L'IA locale est désactivée dans les réglages de l'extension." };
+    let status = "unsupported";
+    try {
+      status = (await bgCall({ type: "cpbx:ai-status" })).status;
+    } catch (e) {
+      /* keywords */
+    }
+    if (status === "available") return { text: "✨ IA locale active", tip: "Votre phrase est analysée par Gemini Nano, l'IA intégrée à Chrome, sur votre ordinateur : rien n'est envoyé à un serveur.", ok: true };
+    if (status === "downloadable" || status === "downloading")
+      return { text: "IA locale à installer", tip: "Chrome peut télécharger son IA locale (Gemini Nano) : ouvrez le menu de l'extension Cpasbien+ et cliquez sur « Installer l'IA locale ». En attendant, la phrase est analysée par mots-clés." };
+    return { text: "Analyse par mots-clés", tip: "L'IA locale de Chrome (Gemini Nano) n'est pas disponible sur ce navigateur ou cet ordinateur : la phrase est analysée par mots-clés, ce qui marche bien pour les prix, les histoires vraies et « comme <film> »." };
+  }
+
+  function setupDiscover(anchor) {
+    const input = h("input", {
+      type: "search",
+      placeholder: "Ex. : histoire vraie oscarisée, film coréen primé comme Parasite, palme d'or années 2000…",
+      "aria-label": "Décrire les films recherchés",
+      enterkeyhint: "search",
+    });
+    const form = h("form", { class: "cpbx-disco-form" }, input, h("button", { type: "submit", class: "cpbx-btn cpbx-btn-primary" }, "Chercher"));
+    const aiBadge = h("span", { class: "cpbx-disco-ai" });
+    const presets = h(
+      "div",
+      { class: "cpbx-chips" },
+      D.PRESETS.map((p) => h("button", { type: "button", class: "cpbx-chip", dataset: { cpbxDisco: "preset", q: p.query } }, p.label))
+    );
+    const status = h("div", { class: "cpbx-disco-status", "aria-live": "polite" });
+    const intentRow = h("div", { class: "cpbx-chips cpbx-disco-intent" });
+    const grid = h("div", { class: "cpbx-grid" });
+    const more = h("button", { type: "button", class: "cpbx-btn cpbx-disco-more", dataset: { cpbxDisco: "more" }, hidden: true });
+    const missingList = h("ul");
+    const missingSum = h("summary");
+    const missing = h("details", { class: "cpbx-disco-missing", hidden: true }, missingSum, missingList);
+    const body = h(
+      "div",
+      { class: "cpbx-disco-body", hidden: true },
+      form,
+      h("div", { class: "cpbx-disco-row" }, presets, aiBadge),
+      h("div", { class: "cpbx-disco-results" }, intentRow, status, grid, more, missing)
+    );
+    const toggle = h(
+      "button",
+      { type: "button", class: "cpbx-disco-toggle", dataset: { cpbxDisco: "toggle" }, "aria-expanded": "false" },
+      h("b", null, "✨ Découvrir"),
+      h("span", null, " des films primés, d'auteur, des histoires vraies, « comme Parasite »…")
+    );
+    const el = h("div", { class: "cpbx-section cpbx-discover" }, toggle, body);
+    anchor.before(el);
+
+    disco = {
+      el,
+      grid,
+      cards: new Map(),
+      order: 0,
+      filters: { q: "", res: new Set(), lang: new Set(), sort: "site" },
+      stats: null,
+      run: 0,
+      films: [],
+      next: 0,
+      found: 0,
+      missingCount: 0,
+    };
+    sections.push(disco);
+
+    const open = (value) => {
+      body.hidden = !value;
+      toggle.setAttribute("aria-expanded", String(value));
+      store.set({ discoverOpen: value }).catch(() => {});
+      if (value && !aiBadge.dataset.done) {
+        aiBadge.dataset.done = "1";
+        aiStatusText().then((s) => {
+          aiBadge.textContent = s.text;
+          aiBadge.title = s.tip;
+          aiBadge.classList.toggle("cpbx-ok", !!s.ok);
+        });
+      }
+    };
+
+    const setStatus = (text, kind) => {
+      status.textContent = text || "";
+      status.className = "cpbx-disco-status" + (kind ? " cpbx-" + kind : "");
+    };
+
+    const showMore = () => {
+      const left = disco.films.length - disco.next;
+      more.hidden = left <= 0;
+      more.textContent = `Chercher ${Math.min(left, DISCOVER_PAGE)} films de plus sur le site (${left} restants)`;
+    };
+
+    const addMissing = (film) => {
+      disco.missingCount++;
+      missing.hidden = false;
+      missingSum.textContent = `${disco.missingCount} film${disco.missingCount > 1 ? "s" : ""} pas trouvé${disco.missingCount > 1 ? "s" : ""} sur le site`;
+      const label = film.title + (film.year ? ` (${film.year})` : "");
+      missingList.append(
+        h(
+          "li",
+          null,
+          film.wikipedia ? h("a", { href: film.wikipedia, target: "_blank", rel: "noopener noreferrer" }, label) : label,
+          film.reason ? h("span", { class: "cpbx-muted" }, " — " + film.reason) : null
+        )
+      );
+    };
+
+    const addFilm = (film, items) => {
+      const group = {
+        key: "wd:" + film.id,
+        title: film.title,
+        altTitle: film.original && P.normalizeTitle(film.original) !== P.normalizeTitle(film.title) ? film.original : null,
+        year: film.year,
+        season: null,
+        items,
+        why: film.reason || "",
+        wiki: film.wikipedia,
+        order: disco.order++,
+      };
+      const card = buildCard(group);
+      disco.cards.set(group, card);
+      groupRefs.set(card, { group, section: disco });
+      grid.append(card);
+      if (posterObserver) posterObserver.observe(card);
+    };
+
+    async function searchPage() {
+      const run = disco.run;
+      const page = disco.films.slice(disco.next, disco.next + DISCOVER_PAGE);
+      disco.next += page.length;
+      more.hidden = true;
+      setStatus(`Recherche de ${page.length} films sur le site…`, "busy");
+      // Searched in parallel (through the site's request queue), shown in Wikidata's order.
+      const jobs = page.map((film) => findOnSite(film).catch(() => []));
+      for (let k = 0; k < page.length; k++) {
+        const items = await jobs[k];
+        if (run !== disco.run) return;
+        if (items.length) {
+          disco.found++;
+          addFilm(page[k], items);
+        } else addMissing(page[k]);
+      }
+      const total = disco.films.length;
+      setStatus(
+        disco.found
+          ? `${disco.found} film${disco.found > 1 ? "s" : ""} disponible${disco.found > 1 ? "s" : ""} sur le site (${disco.next} sur ${total} vérifiés).`
+          : `Aucun des ${disco.next} premiers films n'est sur le site.`,
+        disco.found ? null : "warn"
+      );
+      showMore();
+    }
+
+    async function runQuery(text) {
+      text = text.trim();
+      if (!text) return;
+      input.value = text;
+      open(true);
+      writeSession(DISCOVER_KEY, text);
+      const run = ++disco.run;
+      Object.assign(disco, { films: [], next: 0, found: 0, missingCount: 0 });
+      disco.cards.clear();
+      grid.replaceChildren();
+      missingList.replaceChildren();
+      missing.hidden = true;
+      missing.open = false;
+      more.hidden = true;
+      intentRow.replaceChildren();
+      setStatus(settings.aiLocal ? "Analyse de la demande…" : "", "busy");
+      const { intent, by } = await understand(text);
+      if (run !== disco.run) return;
+      const chips = D.describeIntent(intent);
+      intentRow.replaceChildren(
+        h("span", { class: "cpbx-chips-label" }, by === "ai" ? "Compris par l'IA :" : "Compris :"),
+        ...chips.map((c) => h("span", { class: "cpbx-badge" }, c))
+      );
+      if (!D.hasCriteria(intent)) return setStatus("Je n'ai pas compris la demande. Essayez un prix, « histoire vraie », un pays, une décennie ou « comme <titre de film> ».", "warn");
+      setStatus("Recherche des films sur Wikidata…", "busy");
+      let res;
+      try {
+        res = await wikidataFilms(intent);
+      } catch (e) {
+        if (run === disco.run) setStatus("Wikidata ne répond pas : " + e.message, "warn");
+        return;
+      }
+      if (run !== disco.run) return;
+      if (res.error) return setStatus(res.error, "warn");
+      if (!res.films.length) return setStatus("Aucun film ne correspond sur Wikidata.", "warn");
+      if (res.seedFilm) intentRow.append(h("span", { class: "cpbx-muted" }, ` (${res.seedFilm.title}${res.seedFilm.year ? ", " + res.seedFilm.year : ""})`));
+      disco.films = res.films;
+      await searchPage();
+    }
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      runQuery(input.value);
+    });
+    disco.actions = {
+      toggle: () => open(body.hidden),
+      preset: (btn) => runQuery(btn.dataset.q),
+      more: () => searchPage(),
+    };
+
+    // Back to this page: show the same search again (the Wikidata part comes from the cache).
+    const last = readSession(DISCOVER_KEY);
+    if (last && navigationType() === "back_forward") runQuery(last);
+    else
+      store.get("discoverOpen").then((r) => {
+        if (r.discoverOpen) open(true);
+      });
+  }
+
+  clickHandlers.push((e) => {
+    if (!disco) return;
+    const btn = e.target.closest("[data-cpbx-disco]");
+    if (!btn || !disco.el.contains(btn)) return;
+    const action = disco.actions[btn.dataset.cpbxDisco];
+    if (!action) return;
+    e.preventDefault();
+    action(btn);
+  });
 
   /* ---------------- Click-jacking overlays ---------------- */
   // The site's ad scripts add an invisible full-screen <div> on top of everything:
@@ -1238,6 +1532,7 @@
       if (s) sections.push(s);
     }
     if (main && sections[0] && settings.infiniteScroll) setupInfiniteScroll(sections[0]);
+    if (settings.discover && D && canMessage && sections[0]) setupDiscover(sections[0].el);
     pruneCache();
   }
 

@@ -20,6 +20,10 @@ Extension **Chrome / Firefox** qui rend le site Cpasbien enfin agréable à util
 - **Autres versions** : à l'ouverture d'un film, l'extension lance une recherche sur le site avec son titre (et son titre français) et ajoute les versions qui n'étaient pas sur la page, marquées « + recherche ».
 - **Bande-annonce** : la bande-annonce YouTube du film (en VF quand le titre français est connu) s'affiche dans la fenêtre de détail ; elle démarre automatiquement à l'ouverture de la fiche (désactivable dans les réglages ; sinon elle se lance au clic sur ▶), via `youtube-nocookie.com`.
   Ctrl/Cmd + clic ou clic molette ouvre toujours la fiche d'origine dans un nouvel onglet.
+- **✨ Découvrir** : un panneau en haut des listes pour chercher des films en langage courant : « histoire vraie oscarisée », « film coréen primé comme Parasite », « palme d'or années 2000 », « films de Bong Joon-ho », « polar scandinave récent »… Boutons tout prêts : Palmes d'or, Oscars, César, histoires vraies, films d'auteur, « comme Parasite ».
+  - Les films viennent de **[Wikidata](https://www.wikidata.org)** (base libre et gratuite, sans compte ni clé) : prix (Palme d'or, Oscars, Lion d'or, Ours d'or, César, Golden Globes, BAFTA), films en compétition, biopics et films inspirés de faits réels, pays, genres, décennies, réalisateurs. « Comme X » cherche les films du même réalisateur, des mêmes genres et pays, ou primés dans le même genre.
+  - L'extension cherche ensuite chaque film sur le site et affiche ceux qui y sont, sous forme de cartes habituelles (affiche, versions, ⬇ Torrent), avec la raison (« 🏆 Palme d'or 2019 », « 📖 histoire vraie », « même réalisateur »). Les autres sont listés à part, avec un lien vers Wikipédia.
+  - **IA locale (facultative)** : sur Chrome 138+ avec un ordinateur compatible, la phrase est comprise par **Gemini Nano**, l'IA intégrée à Chrome, qui tourne sur l'ordinateur : gratuit et rien n'est envoyé à un serveur. Elle s'installe une fois depuis le menu de l'extension (« Installer l'IA locale », plusieurs Go). Sans elle (Firefox, ordinateur trop modeste), la phrase est analysée par mots-clés, ce qui couvre les prix, les histoires vraies, les pays, les genres, les décennies et « comme <film> ».
 - **Filtres et tri** sur la page : recherche instantanée, qualité (4K / 1080p / 720p), langue (VF / MULTI / VOSTFR), tri par seeders, année, titre ou nombre de versions.
 - **Défilement infini** sur les catégories, le top et les recherches. En revenant sur une liste avec le bouton Retour, les pages déjà chargées et la position sont restaurées.
 - **Plus de pages de pub au clic** : le site charge un script « 1 clic » qui ouvre une page de pub (sites de rencontre, etc.) quand on clique sur un lien. L'extension intercepte les clics avant lui : les liens marchent normalement, mais les scripts de pub ne les voient jamais. Le calque transparent plein écran posé par le site est aussi désactivé.
@@ -37,7 +41,8 @@ L'extension ne dépend **pas** de l'adresse : elle reconnaît le site à la stru
 
 C'est pour ça qu'elle demande l'accès à « tous les sites ». Elle n'a pas de serveur et pas d'analytics. Elle fait des requêtes :
 - vers le site Cpasbien lui-même (fiches et recherche) et les images d'affiche qu'il référence ;
-- vers `youtube.com`, uniquement à l'ouverture d'une fiche de film et si l'option bande-annonce est active : la recherche envoyée contient le titre du film, son année et « bande annonce », sans vos cookies YouTube.
+- vers `youtube.com`, uniquement à l'ouverture d'une fiche de film et si l'option bande-annonce est active : la recherche envoyée contient le titre du film, son année et « bande annonce », sans vos cookies YouTube ;
+- vers `query.wikidata.org`, uniquement quand vous lancez une recherche dans le panneau « Découvrir » : les critères compris (prix, pays, années, titre du film cité…), sans cookies ni adresse du site. Votre phrase elle-même n'est envoyée nulle part : elle est analysée par mots-clés ou par l'IA locale de Chrome, sur votre ordinateur.
 
 ## Installation
 

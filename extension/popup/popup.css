@@ -79,3 +79,10 @@ summary { cursor: pointer; }
   border-radius: 6px;
 }
 .small { font-size: 11px; }
+
+.ai-box { padding: 6px 0 8px; border-bottom: 1px solid var(--border); }
+.ai-box[hidden] { display: none; }
+.ai-box .small { font-size: 11.5px; }
+.ai-box button { margin-top: 6px; }
+.ai-box progress { display: block; width: 100%; margin-top: 6px; }
+.ai-box progress[hidden], .ai-box button[hidden] { display: none; }

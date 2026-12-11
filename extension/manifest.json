@@ -22,11 +22,13 @@
     "storage"
   ],
   "host_permissions": [
-    "https://www.youtube.com/*"
+    "https://www.youtube.com/*",
+    "https://query.wikidata.org/*"
   ],
   "background": {
     "service_worker": "src/background.js",
     "scripts": [
+      "src/discover-core.js",
       "src/background.js"
     ]
   },
@@ -38,6 +40,7 @@
       ],
       "js": [
         "src/parser.js",
+        "src/discover-core.js",
         "src/styles.js",
         "src/content.js"
       ],

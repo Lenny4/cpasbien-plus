@@ -14,6 +14,8 @@ const DEFAULTS = {
   searchMore: true,
   trailers: true,
   trailerAutoplay: true,
+  discover: true,
+  aiLocal: true,
   theme: "dark",
   cardSize: "m",
 };
@@ -45,7 +47,7 @@ async function save() {
 
 async function cacheKeys() {
   const all = await ext.storage.local.get(null);
-  return Object.keys(all).filter((k) => /^[dgt]:/.test(k));
+  return Object.keys(all).filter((k) => /^[dgtw]:/.test(k));
 }
 
 async function refreshCacheInfo() {
@@ -60,8 +62,66 @@ document.getElementById("clear-cache").addEventListener("click", async () => {
   saved.textContent = "Cache vidé.";
 });
 
-form.addEventListener("change", save);
-load();
+form.addEventListener("change", () => {
+  save();
+  refreshAi();
+});
+load().then(refreshAi);
+
+/* ---------- Chrome's built-in AI (Gemini Nano) ---------- */
+// Used by the "Découvrir" panel to understand sentences. Chrome downloads the
+// model once (several GB); that needs a click, which is why it is done here.
+const AI_OPTIONS = {
+  expectedInputs: [{ type: "text", languages: ["fr", "en"] }],
+  expectedOutputs: [{ type: "text", languages: ["fr"] }],
+};
+const aiBox = document.getElementById("ai-box");
+const aiInfo = document.getElementById("ai-info");
+const aiInstall = document.getElementById("ai-install");
+const aiProgress = document.getElementById("ai-progress");
+
+async function refreshAi() {
+  const on = form.elements.aiLocal.checked && form.elements.discover.checked;
+  aiBox.hidden = !on;
+  if (!on) return;
+  aiInstall.hidden = true;
+  if (typeof LanguageModel === "undefined") {
+    aiInfo.textContent = "Non disponible sur ce navigateur (il faut Chrome 138 ou plus récent sur ordinateur). La recherche marche quand même, par mots-clés.";
+    return;
+  }
+  let status;
+  try {
+    status = await LanguageModel.availability(AI_OPTIONS);
+  } catch (e) {
+    status = "unavailable";
+  }
+  if (status === "available") aiInfo.textContent = "✓ IA locale prête (Gemini Nano). Elle tourne sur votre ordinateur : rien n'est envoyé à un serveur.";
+  else if (status === "downloadable" || status === "downloading") {
+    aiInfo.textContent = "Chrome peut télécharger son IA locale gratuite (Gemini Nano, plusieurs Go, une seule fois). Sans elle, la recherche marche par mots-clés.";
+    aiInstall.hidden = false;
+  } else aiInfo.textContent = "Cet ordinateur ne peut pas faire tourner l'IA locale de Chrome (carte graphique, mémoire ou espace disque insuffisants). La recherche marche quand même, par mots-clés.";
+}
+
+aiInstall.addEventListener("click", async () => {
+  aiInstall.disabled = true;
+  aiProgress.hidden = false;
+  aiInfo.textContent = "Téléchargement en cours… (vous pouvez fermer ce menu, Chrome continue)";
+  try {
+    const session = await LanguageModel.create({
+      ...AI_OPTIONS,
+      monitor(m) {
+        m.addEventListener("downloadprogress", (e) => (aiProgress.value = e.loaded));
+      },
+    });
+    session.destroy();
+    aiProgress.hidden = true;
+    refreshAi();
+  } catch (e) {
+    aiProgress.hidden = true;
+    aiInstall.disabled = false;
+    aiInfo.textContent = "Le téléchargement a échoué : " + ((e && e.message) || e);
+  }
+});
 
 /* ---------- "Open the site" link ---------- */
 // Relay page that always points to the site's current address (the extension
