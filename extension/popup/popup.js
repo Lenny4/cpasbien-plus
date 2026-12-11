@@ -11,6 +11,8 @@ const DEFAULTS = {
   hideSidebar: false,
   escapeWrapper: true,
   blockPopups: true,
+  searchMore: true,
+  trailers: true,
   theme: "dark",
   cardSize: "m",
 };
@@ -42,7 +44,7 @@ async function save() {
 
 async function cacheKeys() {
   const all = await ext.storage.local.get(null);
-  return Object.keys(all).filter((k) => /^[dg]:/.test(k));
+  return Object.keys(all).filter((k) => /^[dgt]:/.test(k));
 }
 
 async function refreshCacheInfo() {

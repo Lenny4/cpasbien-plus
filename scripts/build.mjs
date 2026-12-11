@@ -22,9 +22,13 @@ mkdirSync(dist, { recursive: true });
 const targets = {
   chrome: (m) => {
     delete m.browser_specific_settings; // Chrome warns about unknown keys
+    if (m.background) delete m.background.scripts; // Chrome uses the service worker
     return m;
   },
-  firefox: (m) => m,
+  firefox: (m) => {
+    if (m.background) delete m.background.service_worker; // Firefox uses background scripts
+    return m;
+  },
 };
 
 for (const [name, transform] of Object.entries(targets)) {

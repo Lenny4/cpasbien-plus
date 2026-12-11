@@ -21,6 +21,8 @@
     hideSidebar: false,
     escapeWrapper: true,
     blockPopups: true,
+    searchMore: true,
+    trailers: true,
     theme: "dark",
     cardSize: "m",
   };
@@ -267,6 +269,7 @@
     const info = (doc.querySelector("#infosficher")?.textContent || "").replace(/\s+/g, " ");
     const genres = (info.match(/Sous-Cat[ée]gories\s*:\s*(.*?)\s*Poids/i) || [])[1] || "";
     const date = (info.match(/Date\s*:\s*([\d-/]+)/i) || [])[1] || "";
+    const category = (info.match(/Cat[ée]gories\s*:\s*(.*?)\s*Sous-Cat/i) || [])[1] || "";
 
     return {
       cover,
@@ -276,6 +279,7 @@
       prettyTitle,
       genres,
       date,
+      category,
       t: Date.now(),
     };
   }
@@ -305,7 +309,7 @@
     try {
       const all = await store.all();
       const now = Date.now();
-      const old = Object.keys(all).filter((k) => /^[dg]:/.test(k) && (!all[k] || now - (all[k].t || 0) > CACHE_TTL));
+      const old = Object.keys(all).filter((k) => /^[dgt]:/.test(k) && (!all[k] || now - (all[k].t || 0) > CACHE_TTL));
       if (old.length) await store.remove(old);
     } catch (e) {
       /* ignore */
@@ -685,12 +689,110 @@
     return h("div", { class: "cpbx-v-badges" }, b);
   }
 
+  /* ---------------- Other versions via the site search ---------------- */
+  const searchCache = new Map();
+  function siteSearch(term) {
+    term = term
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 49)
+      .trim();
+    if (term.length < 2) return Promise.resolve([]);
+    if (!searchCache.has(term)) {
+      const p = enqueue(async () => {
+        const url = new URL("/recherche/" + encodeURIComponent(term), location.origin).href;
+        const res = await fetch(url, { credentials: "include" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        const table = doc.querySelector("table.table-corps");
+        return table ? readRows(table, url) : [];
+      }, true);
+      p.catch(() => searchCache.delete(term));
+      searchCache.set(term, p);
+    }
+    return searchCache.get(term);
+  }
+
+  function titleKeys(p) {
+    const keys = new Set([P.normalizeTitle(p.title)]);
+    if (p.altTitle) keys.add(P.normalizeTitle(p.altTitle));
+    keys.delete("");
+    return keys;
+  }
+
+  /** Does a torrent found by the search belong to this group (same film / same season)? */
+  function belongsTo(group, it) {
+    const p = it.parsed;
+    if ((p.season ?? null) !== (group.season ?? null)) return false;
+    if (group.year && p.year && group.year !== p.year) return false;
+    if (!group.year && p.year && group.items.some((x) => x.parsed.year && x.parsed.year !== p.year)) return false;
+    const known = new Set();
+    for (const x of group.items) titleKeys(x.parsed).forEach((k) => known.add(k));
+    for (const k of titleKeys(p)) if (known.has(k)) return true;
+    return false;
+  }
+
+  async function searchMoreVersions(group) {
+    const terms = [group.title];
+    if (group.altTitle && P.normalizeTitle(group.altTitle) !== P.normalizeTitle(group.title)) terms.push(group.altTitle);
+    const results = (await Promise.allSettled(terms.map(siteSearch))).flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+    const added = [];
+    for (const it of results) {
+      if (group.items.some((x) => x.url === it.url || x.id === it.id)) continue;
+      if (added.some((x) => x.url === it.url)) continue;
+      if (!belongsTo(group, it)) continue;
+      it.fromSearch = true;
+      added.push(it);
+    }
+    if (added.length) {
+      group.items.push(...added);
+      if (!group.altTitle) group.altTitle = added.find((x) => x.parsed.altTitle)?.parsed.altTitle || null;
+      for (const s of sections) {
+        if (!s.cards.has(group)) continue;
+        updateCard(s.cards.get(group), group);
+        applyFilters(s);
+      }
+    }
+    return added;
+  }
+
+  /* ---------------- Trailer (YouTube) ---------------- */
+  const canMessage = !!(ext && ext.runtime && ext.runtime.sendMessage);
+
+  async function findTrailer(group) {
+    const key = "t:" + group.key;
+    const cached = (await store.get(key))[key];
+    if (cached && Date.now() - cached.t < CACHE_TTL) return cached;
+    const parts = [group.altTitle || group.title];
+    if (group.season !== null && group.season !== undefined) parts.push("saison " + group.season);
+    if (group.year) parts.push(group.year);
+    parts.push("bande annonce");
+    const r = await ext.runtime.sendMessage({ type: "cpbx:trailer", query: parts.join(" ") });
+    if (!r || r.error) throw new Error((r && r.error) || "no response");
+    const entry = { videoId: r.videoId || null, title: r.title || "", t: Date.now() };
+    store.set({ [key]: entry }).catch(() => {});
+    return entry;
+  }
+
+  /** Films / series only (no trailer for music, software, ebooks…), judged from the release names. */
+  function looksLikeVideo(group) {
+    if (group.items.some((it) => /\b(flac|mp3|ogg|320 ?kbps|epub|pdf|azw3|nsp|xci|crack|keygen|preactivated)\b/i.test(it.name))) return false;
+    return group.items.some((it) => {
+      const p = it.parsed;
+      return p.resolution || p.codec || p.hdr || (p.season !== null && p.season !== undefined) || ["WEB-DL", "WEBRip", "BluRay", "REMUX", "HDLight", "HDTV", "DVDRip", "CAM"].includes(p.source);
+    });
+  }
+
+  /* ---------------- Modal ---------------- */
+  let modalActions = {};
+
   function openModal(group) {
     closeModal();
     lastFocus = document.activeElement;
-    const items = sortedItems(group);
     const best = bestItem(group);
     const isSeries = group.season !== null && group.season !== undefined;
+    const alive = () => modalEl === myModal;
 
     const posterImg = h("img", { alt: "", referrerpolicy: "no-referrer" });
     const poster = h(
@@ -702,9 +804,18 @@
     const bg = h("div", { class: "cpbx-modal-bg" });
     const desc = h("div", { class: "cpbx-modal-desc" }, "Chargement de la fiche…");
     const tags = h("div", { class: "cpbx-modal-tags" });
-    const sum = groupSummary(group);
-    for (const r of sum.resolutions) tags.append(h("span", { class: "cpbx-badge cpbx-badge-res" + (r === "4K" ? " cpbx-badge-4k" : "") }, r));
-    for (const l of sum.langs) tags.append(h("span", { class: "cpbx-badge cpbx-badge-lang" }, l));
+    const genreTags = h("span", { class: "cpbx-modal-tags" });
+    const altEl = h("div", { class: "cpbx-modal-alt" }, subtitleOf(group));
+
+    const renderTags = () => {
+      const sum = groupSummary(group);
+      tags.replaceChildren();
+      for (const r of sum.resolutions) tags.append(h("span", { class: "cpbx-badge cpbx-badge-res" + (r === "4K" ? " cpbx-badge-4k" : "") }, r));
+      if (sum.hdr) tags.append(h("span", { class: "cpbx-badge cpbx-badge-hdr" }, "HDR"));
+      for (const l of sum.langs) tags.append(h("span", { class: "cpbx-badge cpbx-badge-lang" }, l));
+      tags.append(genreTags);
+    };
+    renderTags();
 
     const setCover = (url) => {
       if (!url) return;
@@ -716,23 +827,56 @@
     };
     if (group.cover) setCover(group.cover);
 
+    // ----- versions table -----
     const tbody = h("tbody");
-    const rows = new Map();
-    for (const it of items) {
-      const dlBtn = h("a", { class: "cpbx-btn cpbx-btn-primary", href: it.url, "aria-disabled": "true", title: "Télécharger le .torrent" }, "⬇ Torrent");
-      const tr = h(
-        "tr",
-        { class: it === best && items.length > 1 ? "cpbx-best" : null },
-        isSeries ? h("td", { class: "cpbx-v-ep" }, it.parsed.episode !== null ? "E" + String(it.parsed.episode).padStart(2, "0") : "Saison") : null,
-        h("td", null, badgeRow(it.parsed), h("div", { class: "cpbx-v-name" }, it.name)),
-        h("td", { class: "cpbx-num" }, it.sizeText),
-        h("td", { class: "cpbx-num cpbx-seed", title: "Seeders" }, String(it.seeds)),
-        h("td", { class: "cpbx-num cpbx-leech", title: "Leechers" }, String(it.leech)),
-        h("td", { class: "cpbx-actions" }, h("a", { class: "cpbx-btn", href: it.url, title: "Ouvrir la fiche du torrent" }, "Fiche"), dlBtn)
-      );
-      rows.set(it, dlBtn);
-      tbody.append(tr);
-    }
+    const countEl = h("span");
+    const searchStatus = h("span", { class: "cpbx-search-status" });
+
+    const renderRows = () => {
+      const items = sortedItems(group);
+      const top = bestItem(group);
+      countEl.textContent = items.length > 1 ? `${items.length} versions disponibles` : "1 version";
+      tbody.replaceChildren();
+      for (const it of items) {
+        const dlBtn = h("a", { class: "cpbx-btn cpbx-btn-primary", href: it.url, "aria-disabled": "true", title: "Télécharger le .torrent" }, "⬇ Torrent");
+        tbody.append(
+          h(
+            "tr",
+            { class: [it === top && items.length > 1 ? "cpbx-best" : "", it.fromSearch ? "cpbx-found" : ""].join(" ").trim() || null },
+            isSeries ? h("td", { class: "cpbx-v-ep" }, it.parsed.episode !== null ? "E" + String(it.parsed.episode).padStart(2, "0") : "Saison") : null,
+            h(
+              "td",
+              null,
+              h("div", { class: "cpbx-v-badges" }, badgeRow(it.parsed), it.fromSearch ? h("span", { class: "cpbx-badge cpbx-badge-found", title: "Trouvé par la recherche, absent de la page" }, "+ recherche") : null),
+              h("div", { class: "cpbx-v-name" }, it.name)
+            ),
+            h("td", { class: "cpbx-num" }, it.sizeText),
+            h("td", { class: "cpbx-num cpbx-seed", title: "Seeders" }, String(it.seeds)),
+            h("td", { class: "cpbx-num cpbx-leech", title: "Leechers" }, String(it.leech)),
+            h("td", { class: "cpbx-actions" }, h("a", { class: "cpbx-btn", href: it.url, title: "Ouvrir la fiche du torrent" }, "Fiche"), dlBtn)
+          )
+        );
+        getDetail(it, true)
+          .then((d) => {
+            if (d.download) {
+              dlBtn.href = d.download;
+              dlBtn.removeAttribute("aria-disabled");
+            } else if (d.magnet) {
+              dlBtn.href = d.magnet;
+              dlBtn.textContent = "🧲 Magnet";
+              dlBtn.removeAttribute("aria-disabled");
+            }
+            if (!group.cover && d.cover) {
+              group.cover = d.cover;
+              setCover(d.cover);
+              const card = findCard(group);
+              if (card) applyCover(card, d.cover);
+            }
+          })
+          .catch(() => dlBtn.removeAttribute("aria-disabled"));
+      }
+    };
+    renderRows();
 
     const table = h(
       "table",
@@ -754,6 +898,50 @@
       tbody
     );
 
+    // ----- trailer -----
+    const trailerBox = h("div", { class: "cpbx-trailer-box" });
+    const trailerWrap = h("div", { class: "cpbx-trailer-wrap", hidden: true }, h("div", { class: "cpbx-variants-title" }, "Bande-annonce"), trailerBox);
+    modalActions = {
+      play: () => {
+        const id = trailerBox.dataset.videoId;
+        if (!id) return;
+        trailerBox.replaceChildren(
+          h("iframe", {
+            class: "cpbx-keep cpbx-trailer-frame",
+            src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1&rel=0`,
+            title: "Bande-annonce",
+            allow: "autoplay; encrypted-media; picture-in-picture; fullscreen",
+            allowfullscreen: true,
+            referrerpolicy: "strict-origin-when-cross-origin",
+          })
+        );
+      },
+    };
+    const showTrailer = (tr) => {
+      if (!alive() || !tr || !tr.videoId) return;
+      trailerBox.dataset.videoId = tr.videoId;
+      trailerBox.replaceChildren(
+        h(
+          "button",
+          {
+            type: "button",
+            class: "cpbx-trailer",
+            dataset: { cpbxAction: "play" },
+            style: { backgroundImage: `url("https://i.ytimg.com/vi/${encodeURIComponent(tr.videoId)}/hqdefault.jpg")` },
+            "aria-label": "Lire la bande-annonce",
+          },
+          h("span", { class: "cpbx-play" }, "▶"),
+          tr.title ? h("span", { class: "cpbx-trailer-title" }, tr.title) : null
+        ),
+        h(
+          "a",
+          { class: "cpbx-trailer-link", href: `https://www.youtube.com/watch?v=${encodeURIComponent(tr.videoId)}`, target: "_blank", rel: "noopener noreferrer" },
+          "Ouvrir sur YouTube ↗"
+        )
+      );
+      trailerWrap.hidden = false;
+    };
+
     const closeBtn = h("button", { type: "button", class: "cpbx-close", "aria-label": "Fermer", dataset: { cpbxAction: "close" } }, "×");
     const modal = h(
       "div",
@@ -764,62 +952,56 @@
         { class: "cpbx-modal-hero" },
         bg,
         poster,
-        h(
-          "div",
-          { class: "cpbx-modal-meta" },
-          h("h2", null, group.title),
-          h("div", { class: "cpbx-modal-alt" }, subtitleOf(group)),
-          tags,
-          desc
-        )
+        h("div", { class: "cpbx-modal-meta" }, h("h2", null, group.title), altEl, tags, desc)
       ),
-      h(
-        "div",
-        { class: "cpbx-variants-wrap" },
-        h("div", { class: "cpbx-variants-title" }, items.length > 1 ? `${items.length} versions disponibles` : "1 version"),
-        table
-      )
+      trailerWrap,
+      h("div", { class: "cpbx-variants-wrap" }, h("div", { class: "cpbx-variants-title" }, countEl, searchStatus), table)
     );
-    modalEl = h("div", { class: "cpbx-modal-backdrop", dataset: { cpbxAction: "backdrop" } }, modal);
+    const myModal = h("div", { class: "cpbx-modal-backdrop", dataset: { cpbxAction: "backdrop" } }, modal);
+    modalEl = myModal;
     document.body.append(modalEl);
     document.documentElement.classList.add("cpbx-modal-open");
     closeBtn.focus({ preventScroll: true });
 
-    // Header details from the best torrent.
+    // Header details from the best torrent, then the trailer (films / series only).
     getDetail(best, true)
       .then((d) => {
-        if (!modalEl) return;
+        if (!alive()) return;
         desc.textContent = d.desc || "";
-        if (d.genres) tags.append(...d.genres.split(/\s*,\s*/).filter(Boolean).map((g) => h("span", { class: "cpbx-badge" }, g)));
+        if (d.genres) genreTags.replaceChildren(...d.genres.split(/\s*,\s*/).filter(Boolean).map((g) => h("span", { class: "cpbx-badge" }, g)));
         if (!group.cover && d.cover) {
           group.cover = d.cover;
           const card = findCard(group);
           if (card) applyCover(card, d.cover);
         }
         setCover(group.cover || d.cover);
+        return d;
       })
       .catch(() => {
-        desc.textContent = "";
+        if (alive()) desc.textContent = "";
       });
 
-    // Direct download links for every version.
-    for (const [it, btn] of rows) {
-      getDetail(it, true)
-        .then((d) => {
-          if (d.download) {
-            btn.href = d.download;
-            btn.removeAttribute("aria-disabled");
-          } else if (d.magnet) {
-            btn.href = d.magnet;
-            btn.textContent = "🧲 Magnet";
-            btn.removeAttribute("aria-disabled");
-          }
-          if (!group.cover && d.cover) {
-            group.cover = d.cover;
-            setCover(d.cover);
+    // Trailer: started right away (it doesn't go through the site's request queue).
+    if (settings.trailers && canMessage && looksLikeVideo(group)) findTrailer(group).then(showTrailer).catch(() => {});
+
+    // Look for other versions of the same film with the site search.
+    if (settings.searchMore) {
+      searchStatus.textContent = " · recherche d'autres versions…";
+      searchMoreVersions(group)
+        .then((added) => {
+          if (!alive()) return;
+          searchStatus.textContent = added.length
+            ? ` · ${added.length} trouvée${added.length > 1 ? "s" : ""} par la recherche`
+            : " · aucune autre version trouvée";
+          if (added.length) {
+            renderRows();
+            renderTags();
+            altEl.textContent = subtitleOf(group);
           }
         })
-        .catch(() => btn.removeAttribute("aria-disabled"));
+        .catch(() => {
+          if (alive()) searchStatus.textContent = " · la recherche a échoué";
+        });
     }
   }
 
@@ -839,6 +1021,9 @@
       if (action === "close" || (action === "backdrop" && t === modalEl)) {
         e.preventDefault();
         closeModal();
+      } else if (action && modalActions[action]) {
+        e.preventDefault();
+        modalActions[action]();
       }
       return; // links inside the modal navigate normally
     }
