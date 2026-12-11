@@ -20,6 +20,7 @@
     hideAds: true,
     hideSidebar: false,
     escapeWrapper: true,
+    blockPopups: true,
     theme: "dark",
     cardSize: "m",
   };
@@ -70,13 +71,38 @@
   /* site's pop-under scripts. Clicks inside our UI never reach them.    */
   /* ------------------------------------------------------------------ */
   const clickHandlers = [];
+  let shieldAll = false; // turned on once the site is detected (and "blockPopups" is enabled)
+  let lastUserInput = 0;
   function shield(e) {
     const t = e.target;
     if (!t || !t.closest) return;
     const inUi = t.closest(".cpbx-section, .cpbx-modal-backdrop");
-    if (!inUi) return;
+    if (!inUi && !shieldAll) return;
+    lastUserInput = performance.now();
+    // Nobody after us sees the event, in particular the site's "1 click" pop-under
+    // scripts. Default actions (following a link, submitting a form, focusing an
+    // input) still happen.
     e.stopImmediatePropagation();
-    if (e.type === "click") for (const fn of clickHandlers) fn(e);
+    if (e.type !== "click") return;
+    if (inUi) for (const fn of clickHandlers) fn(e);
+    else siteClick(e);
+  }
+
+  // The only things the site itself does on click: Bootstrap dropdowns
+  // ("Tout genre", "Tout types"). Re-implemented since its scripts no longer see clicks.
+  function siteClick(e) {
+    const toggle = e.target.closest('[data-toggle="dropdown"]');
+    const openOnes = document.querySelectorAll(".dropdown.open, .btn-group.open");
+    if (toggle) {
+      e.preventDefault();
+      const dd = toggle.closest(".dropdown, .btn-group") || toggle.parentElement;
+      const wasOpen = dd.classList.contains("open");
+      openOnes.forEach((x) => x.classList.remove("open"));
+      if (!wasOpen) dd.classList.add("open");
+      toggle.setAttribute("aria-expanded", String(!wasOpen));
+      return;
+    }
+    if (!e.target.closest(".dropdown-menu")) openOnes.forEach((x) => x.classList.remove("open"));
   }
   for (const type of ["click", "auxclick", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"]) {
     window.addEventListener(type, shield, { capture: true, passive: type.startsWith("touch") });
@@ -884,9 +910,8 @@
   // back to the top. If a big upward jump happens without any user input,
   // put the user back where they were.
   function setupScrollGuard() {
-    let lastInput = 0;
     let lastY = window.scrollY;
-    const mark = () => (lastInput = performance.now());
+    const mark = () => (lastUserInput = performance.now());
     for (const type of ["wheel", "keydown", "mousedown", "pointerdown", "touchstart", "touchmove"]) {
       window.addEventListener(type, mark, { capture: true, passive: true });
     }
@@ -896,7 +921,7 @@
       "scroll",
       () => {
         const y = window.scrollY;
-        const userDriven = performance.now() - lastInput < 1500;
+        const userDriven = performance.now() - lastUserInput < 1500;
         if (!userDriven && !modalEl && lastY - y > 1000) {
           console.info("[Cpasbien+] remontée de page non demandée annulée", { de: lastY, vers: y });
           const target = lastY;
@@ -929,6 +954,7 @@
     }
     if (!detectSite()) return;
 
+    shieldAll = !!settings.blockPopups;
     const root = document.documentElement;
     root.classList.add("cpbx-on");
     if (settings.theme === "light") root.classList.add("cpbx-light");

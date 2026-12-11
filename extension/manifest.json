@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Cpasbien+",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Interface modernisée pour Cpasbien : affiches des films, regroupement des différentes versions d'un même film, filtres et défilement infini.",
   "homepage_url": "https://github.com/Lenny4/cpasbien-plus",
   "icons": {

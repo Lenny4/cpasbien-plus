@@ -18,7 +18,8 @@ Extension **Chrome / Firefox** qui rend le site Cpasbien enfin agréable à util
   Ctrl/Cmd + clic ou clic molette ouvre toujours la fiche d'origine dans un nouvel onglet.
 - **Filtres et tri** sur la page : recherche instantanée, qualité (4K / 1080p / 720p), langue (VF / MULTI / VOSTFR), tri par seeders, année, titre ou nombre de versions.
 - **Défilement infini** sur les catégories, le top et les recherches.
-- **Moins de pubs** : masque les bannières, le faux avertissement « VPN », et désactive le calque transparent plein écran qui ouvre une popup au premier clic. Les clics dans l'interface de l'extension n'atteignent jamais les scripts de pub du site.
+- **Plus de pages de pub au clic** : le site charge un script « 1 clic » qui ouvre une page de pub (sites de rencontre, etc.) quand on clique sur un lien. L'extension intercepte les clics avant lui : les liens marchent normalement, mais les scripts de pub ne les voient jamais. Le calque transparent plein écran posé par le site est aussi désactivé.
+- **Moins de pubs** : masque les bannières, le faux avertissement « VPN » et les encarts injectés périodiquement ; annule les remontées en haut de page qu'ils provoquent.
 - **Sort du cadre à pubs** : si vous arrivez par une adresse du type `ww1.click/cpasbien/` (une page qui affiche le vrai site dans une iframe entourée de pubs), l'extension vous redirige directement vers le vrai site.
 - Thème sombre (ou clair), taille des affiches réglable.
 

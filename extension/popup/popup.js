@@ -10,6 +10,7 @@ const DEFAULTS = {
   hideAds: true,
   hideSidebar: false,
   escapeWrapper: true,
+  blockPopups: true,
   theme: "dark",
   cardSize: "m",
 };
