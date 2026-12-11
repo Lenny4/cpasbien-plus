@@ -16,7 +16,7 @@ Extension **Chrome / Firefox** qui rend le site Cpasbien enfin agréable à util
 - **Regroupement des versions** : `The.Raid.2026.French.WEBRIP`, `The.Raid.2026.FRENCH.1080p.WEB.H264` et `The.Raid.2026.French.720P.WEBRIP` deviennent une seule carte « The Raid · 2026 · 3 versions ». Les séries sont regroupées par saison (les épisodes sont listés dans la fenêtre de détail).
 - **Fenêtre de détail** au clic sur une carte : grande affiche, synopsis, genres, et un tableau de toutes les versions (taille, seeders, leechers) avec un bouton **⬇ Torrent** direct pour chacune.
 - **Autres versions** : à l'ouverture d'un film, l'extension lance une recherche sur le site avec son titre (et son titre français) et ajoute les versions qui n'étaient pas sur la page, marquées « + recherche ».
-- **Bande-annonce** : la bande-annonce YouTube du film (en VF quand le titre français est connu) s'affiche dans la fenêtre de détail ; la vidéo ne se charge qu'au clic sur ▶, via `youtube-nocookie.com`.
+- **Bande-annonce** : la bande-annonce YouTube du film (en VF quand le titre français est connu) s'affiche dans la fenêtre de détail ; elle démarre automatiquement à l'ouverture de la fiche (désactivable dans les réglages ; sinon elle se lance au clic sur ▶), via `youtube-nocookie.com`.
   Ctrl/Cmd + clic ou clic molette ouvre toujours la fiche d'origine dans un nouvel onglet.
 - **Filtres et tri** sur la page : recherche instantanée, qualité (4K / 1080p / 720p), langue (VF / MULTI / VOSTFR), tri par seeders, année, titre ou nombre de versions.
 - **Défilement infini** sur les catégories, le top et les recherches.

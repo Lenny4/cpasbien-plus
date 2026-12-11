@@ -23,6 +23,7 @@
     blockPopups: true,
     searchMore: true,
     trailers: true,
+    trailerAutoplay: true,
     theme: "dark",
     cardSize: "m",
   };
@@ -940,6 +941,8 @@
         )
       );
       trailerWrap.hidden = false;
+      // Opening the card was a click, so the browser usually allows playback with sound.
+      if (settings.trailerAutoplay) modalActions.play();
     };
 
     const closeBtn = h("button", { type: "button", class: "cpbx-close", "aria-label": "Fermer", dataset: { cpbxAction: "close" } }, "×");

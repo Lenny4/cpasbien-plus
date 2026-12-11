@@ -13,6 +13,7 @@ const DEFAULTS = {
   blockPopups: true,
   searchMore: true,
   trailers: true,
+  trailerAutoplay: true,
   theme: "dark",
   cardSize: "m",
 };
