@@ -467,7 +467,7 @@
     info.replaceChildren(
       h("h3", { class: "cpbx-title" }, group.title),
       h("div", { class: "cpbx-sub" }, subtitleOf(group) || " "),
-      group.why ? h("div", { class: "cpbx-why", title: group.why }, group.why) : null,
+      group.why ? h("div", { class: "cpbx-why", title: group.why }, group.why) : "",
       badges
     );
     // data for filtering / sorting
