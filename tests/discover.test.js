@@ -162,8 +162,21 @@ test("matching site releases with a Wikidata film", () => {
 test("mergeIntents drops genres the sentence doesn't name", () => {
   const text = "un drame social un peu lent qui a gagné à Cannes";
   const kw = D.parseQuery(text, 2026);
-  const m = D.mergeIntents({ awards: ["cannes"], genres: ["drame", "proces"] }, kw, text);
+  const m = D.mergeIntents({ awards: ["cannes"], genres: ["drame", "proces"], countries: ["france"] }, kw, text);
   assert.deepEqual(m.genres, ["drame"]);
+  assert.deepEqual(m.countries, []);
+  const kr = "un polar coréen";
+  assert.deepEqual(D.mergeIntents({ countries: ["coree"] }, D.parseQuery(kr, 2026), kr).countries, ["coree"]);
   const scary = "un film qui fait flipper avec des zombies";
   assert.deepEqual(D.mergeIntents({ genres: ["horreur", "comedie"] }, D.parseQuery(scary, 2026), scary).genres, ["horreur"]);
+});
+
+test("mergeIntents doesn't take the whole sentence for a title when the model understood it", () => {
+  const text = "un film qui fait flipper avec des zombies";
+  const kw = D.parseQuery(text, 2026);
+  assert.ok(kw.similarTo);
+  const m = D.mergeIntents({ genres: ["horreur"] }, kw, text);
+  assert.equal(m.similarTo, null);
+  assert.deepEqual(m.genres, ["horreur"]);
+  assert.equal(D.mergeIntents({}, D.parseQuery("Parasite", 2026), "Parasite").similarTo, "Parasite");
 });

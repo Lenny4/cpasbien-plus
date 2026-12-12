@@ -266,7 +266,11 @@
     }
 
     // Nothing understood: the whole text is probably a film title ("Parasite").
-    if (!hasCriteria(intent) && f.length >= 2) intent.similarTo = cleanCapture(originalSlice(text, f, 0, f.length));
+    if (!hasCriteria(intent) && f.length >= 2) {
+      // Nothing understood: maybe the sentence is just a film title.
+      intent.similarTo = cleanCapture(originalSlice(text, f, 0, f.length));
+      intent.guessed = true;
+    }
     return intent;
   }
 
@@ -285,6 +289,8 @@
       if (typeof text === "string") {
         const t = fold(text);
         out.genres = out.genres.filter((g) => GENRES[g].re.test(t) || GENRE_HINTS[g].test(t));
+        // Same for countries (« Cannes » doesn't make a film French).
+        out.countries = out.countries.filter((c) => COUNTRIES[c].re.test(t));
       }
       out.nominated = ai.nominated === true;
       out.trueStory = ai.trueStory === true;
@@ -303,7 +309,8 @@
       out.yearFrom = kw.yearFrom;
       out.yearTo = kw.yearTo;
     }
-    if (!out.similarTo && !out.director) {
+    // The keywords' "whole sentence as a title" guess only when the model understood nothing.
+    if (!out.similarTo && !out.director && !(kw.guessed && hasCriteria(out))) {
       out.similarTo = kw.similarTo;
       out.director = kw.director;
     }
@@ -341,7 +348,7 @@
       "auteur : true pour un film d'auteur, art et essai, cinéma exigeant ou de festival.",
       "similarTo : titre exact d'un film cité comme exemple (« comme Parasite » → \"Parasite\"), sinon null.",
       "director : nom d'un réalisateur cité, sinon null.",
-      "countries : pays de production. Valeurs : " + Object.keys(COUNTRIES).join(", ") + ".",
+      "countries : pays de production, seulement si la demande nomme un pays ou une nationalité (un festival ne compte pas). Valeurs : " + Object.keys(COUNTRIES).join(", ") + ".",
       "genres : " + Object.keys(GENRES).join(", ") + ". N'en mets que si un mot de la demande désigne ce genre (« social », « lent » ou « beau » ne sont pas des genres) ; dans le doute, laisse vide.",
       "yearFrom / yearTo : années de sortie (« années 90 » → 1990 et 1999, « récent » → " + (now - 5) + " et null), sinon null.",
       "Ne devine rien qui ne soit pas dans la demande.",
