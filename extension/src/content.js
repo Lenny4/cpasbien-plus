@@ -1213,7 +1213,7 @@
     try {
       const r = await bgCall({ type: "cpbx:ai", text });
       if (r.intent) {
-        const merged = D.mergeIntents(r.intent, kw);
+        const merged = D.mergeIntents(r.intent, kw, text);
         if (D.hasCriteria(merged)) return { intent: merged, by: "ai" };
       }
     } catch (e) {

@@ -158,3 +158,12 @@ test("matching site releases with a Wikidata film", () => {
   assert.deepEqual(D.searchTerms({ titles: ["Parasite", "기생충"], year: 2019 }), ["Parasite 2019", "Parasite"]);
   assert.deepEqual(D.searchTerms({ titles: ["Anatomie d'une chute", "Anatomy of a Fall"], year: 2023 }), ["Anatomie d'une chute 2023", "Anatomy of a Fall 2023", "Anatomie d'une chute"]);
 });
+
+test("mergeIntents drops genres the sentence doesn't name", () => {
+  const text = "un drame social un peu lent qui a gagné à Cannes";
+  const kw = D.parseQuery(text, 2026);
+  const m = D.mergeIntents({ awards: ["cannes"], genres: ["drame", "proces"] }, kw, text);
+  assert.deepEqual(m.genres, ["drame"]);
+  const scary = "un film qui fait flipper avec des zombies";
+  assert.deepEqual(D.mergeIntents({ genres: ["horreur", "comedie"] }, D.parseQuery(scary, 2026), scary).genres, ["horreur"]);
+});

@@ -72,6 +72,27 @@
     musical: { ids: ["Q842256"], label: "Musical", re: /musical|comedies? musicales?/ },
     proces: { ids: ["Q3072039"], label: "Procès", re: /\bproces\b|judiciaires?/ },
   };
+  // Words that can name a genre without its keyword (« un film qui fait flipper »):
+  // a genre the model gives is kept only if the sentence has one of them, since
+  // the model tends to add genres nobody asked for.
+  const GENRE_HINTS = {
+    drame: /dram|poignan|emouvan|triste|tragi|boulevers|social/,
+    comedie: /comed|drole|humour|rire|marran|feel.?good/,
+    thriller: /thriller|suspense|tendu|haletan|angoiss/,
+    policier: /polic|polar|crim|gangster|mafia|enquet|flic|detective|braquage|meurtre|tueur/,
+    guerre: /guerre|soldat|militaire|front|nazi|vietnam/,
+    horreur: /horreur|epouvante|peur|flipp|effray|gore|terrifi|zombie|vampire/,
+    sf: /science|\bsf\b|futur|espace|spatial|robot|extraterrestre|alien|dystopi|anticipation/,
+    fantastique: /fantasti|fantasy|magi|surnaturel|conte|sorcier/,
+    animation: /anim|pixar|ghibli/,
+    romance: /romanc|romanti|amour|amoureu|couple|passion/,
+    documentaire: /docu/,
+    historique: /histori|epoque|moyen.?age|antiquite|siecle|costume|\broi\b|reine/,
+    western: /western|cow.?boy|far.?west/,
+    action: /action|explosi|baston|combat/,
+    musical: /musical|musique|chant|danse/,
+    proces: /proces|judiciaire|tribunal|juge|avocat|justice/,
+  };
   // Too common to say much about how close two films are.
   const GENERIC_GENRES = new Set(["Q130232", "Q157443", "Q188473"]);
 
@@ -254,13 +275,17 @@
   }
 
   /** Validates an intent coming from the language model, then completes it with the keyword parser. */
-  function mergeIntents(ai, kw) {
+  function mergeIntents(ai, kw, text) {
     const out = emptyIntent();
     const pick = (arr, dict) => (Array.isArray(arr) ? [...new Set(arr.filter((x) => typeof x === "string" && x in dict))] : []);
     if (ai && typeof ai === "object") {
       out.awards = pick(ai.awards, AWARDS);
       out.countries = pick(ai.countries, COUNTRIES);
       out.genres = pick(ai.genres, GENRES);
+      if (typeof text === "string") {
+        const t = fold(text);
+        out.genres = out.genres.filter((g) => GENRES[g].re.test(t) || GENRE_HINTS[g].test(t));
+      }
       out.nominated = ai.nominated === true;
       out.trueStory = ai.trueStory === true;
       out.auteur = ai.auteur === true;
@@ -317,7 +342,7 @@
       "similarTo : titre exact d'un film cité comme exemple (« comme Parasite » → \"Parasite\"), sinon null.",
       "director : nom d'un réalisateur cité, sinon null.",
       "countries : pays de production. Valeurs : " + Object.keys(COUNTRIES).join(", ") + ".",
-      "genres : " + Object.keys(GENRES).join(", ") + ". N'en mets que si la demande en parle.",
+      "genres : " + Object.keys(GENRES).join(", ") + ". N'en mets que si un mot de la demande désigne ce genre (« social », « lent » ou « beau » ne sont pas des genres) ; dans le doute, laisse vide.",
       "yearFrom / yearTo : années de sortie (« années 90 » → 1990 et 1999, « récent » → " + (now - 5) + " et null), sinon null.",
       "Ne devine rien qui ne soit pas dans la demande.",
     ].join("\n");
